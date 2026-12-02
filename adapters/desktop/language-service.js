@@ -11,10 +11,6 @@ const METHODS = new Set([
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNSUPPORTED_RPC = new Set([404, 405, 501]);
 
-function csrfFromCommand(command) {
-  return command?.match(/--csrf_token(?:=|\s+)"?([^\s"]+)/)?.[1];
-}
-
 function hasUserIdentity(result) {
   return typeof result?.userStatus?.email === 'string' && result.userStatus.email.trim();
 }
@@ -29,6 +25,10 @@ async function readLogTail(file) {
   } finally { await handle.close(); }
 }
 
+function redactedTokenError() {
+  return Object.assign(new Error('AG 2.34+ 已隐藏命令行令牌'), { code: 'CSRF_TOKEN_REDACTED' });
+}
+
 // Only explicitly allowed read RPCs. No raw service data is returned to a renderer.
 class LanguageService {
   constructor({ profile, target = 'hub', parentPid, processes = discoverProcesses, readLog = readLogTail,
@@ -36,6 +36,7 @@ class LanguageService {
     Object.assign(this, { profile, target, parentPid, processes, readLog, readDaemon, transport });
     this.requests = new Set();
     this.generation = 0;
+    this.csrfRedactedUntil = 0;
     this.supportsIncrementalMetadata = true;
   }
 
@@ -55,21 +56,33 @@ class LanguageService {
 
   async discover() {
     if (this.server && Date.now() - this.discoveredAt < 15000) return this.server;
+    if (Date.now() < this.csrfRedactedUntil) throw redactedTokenError();
     if (this.discovering) return this.discovering;
     const generation = this.generation;
     const task = (async () => {
       const rows = await this.processes({ target: this.target, parentPid: this.parentPid });
       if (generation !== this.generation) throw new Error('采集已取消');
       let server;
+      const singleCsrf = rows.length === 1
+        ? rows[0].command?.match(/--csrf_token(?:=|\s+)"?([^\s"]+)/)?.[1]
+        : null;
+      const missingCsrf = rows.length === 1
+        && typeof rows[0].command === 'string'
+        && Boolean(rows[0].command.trim())
+        && !singleCsrf;
       if (this.target === 'ide') {
         if (rows.length !== 1) throw new Error('等待唯一的 IDE 对话后台');
+        if (missingCsrf) {
+          this.csrfRedactedUntil = Date.now() + 60000;
+          throw redactedTokenError();
+        }
         const row = rows[0];
-        const csrf = csrfFromCommand(row.command);
+        const csrf = singleCsrf;
         const candidates = csrf ? await this.probeReadOnlyServers(row, csrf, row.ports, generation) : [];
         if (candidates.length === 1) server = candidates[0];
       } else if (rows.length === 1) {
         const row = rows[0];
-        const csrf = csrfFromCommand(row.command);
+        const csrf = singleCsrf;
         if (csrf) {
           const hintedPorts = [];
           for (const file of logPaths(this.profile)) {
@@ -84,6 +97,10 @@ class LanguageService {
           const daemon = await this.readDaemon(row);
           if (daemon?.pid === row.pid && row.ports.has(daemon.port)) {
             [server] = await this.probeReadOnlyServers(row, daemon.csrf, [daemon.port], generation);
+          }
+          if (!server && missingCsrf) {
+            this.csrfRedactedUntil = Date.now() + 60000;
+            throw redactedTokenError();
           }
         }
       }
@@ -212,6 +229,7 @@ class LanguageService {
     this.generation++;
     this.server = null;
     this.discovering = null;
+    this.csrfRedactedUntil = 0;
     for (const request of this.requests) request.destroy();
     this.requests.clear();
   }

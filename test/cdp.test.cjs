@@ -1,8 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const net = require('node:net');
 const { once } = require('node:events');
 const WebSocket = require('ws');
-const { CdpHub, validTarget } = require('../adapters/desktop/cdp');
+const { CdpHub, findAvailableCdpPort, validTarget } = require('../adapters/desktop/cdp');
 
 test('Target discovery accepts local pages only and checks the debugger endpoint', () => {
   const local = { type: 'page', url: 'http://localhost:4000/chat', webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/page/1' };
@@ -11,6 +12,25 @@ test('Target discovery accepts local pages only and checks the debugger endpoint
   assert.equal(validTarget({ ...local, type: 'iframe' }, 9333), false);
   assert.equal(validTarget({ ...local, webSocketDebuggerUrl: 'ws://external.example:9333/page' }, 9333), false);
   assert.equal(validTarget(local, 4000), false);
+});
+
+test('CDP chooses a nearby free port when the requested port is occupied', async t => {
+  const blocker = net.createServer();
+  blocker.on('connection', socket => socket.destroy());
+  blocker.listen(0, '127.0.0.1');
+  await once(blocker, 'listening');
+  t.after(() => new Promise(resolve => blocker.close(resolve)));
+  const basePort = blocker.address().port;
+  const result = await findAvailableCdpPort(basePort, 3);
+  assert.ok(result.port > basePort);
+  assert.equal(result.fallbackFrom, basePort);
+  assert.equal(result.exhausted, false);
+
+  const hub = new CdpHub({ port: basePort, source: () => '' });
+  const prepared = await hub.preparePort();
+  assert.equal(hub.port, prepared.port);
+  assert.equal(hub.status.cdpPort, prepared.port);
+  assert.ok(prepared.port > basePort);
 });
 
 test('CDP attaches, serves context-metrics in main-frame, reconnects and removes owned scripts', async t => {

@@ -7,8 +7,17 @@ Source: https://github.com/DSDS-CMHL/EasyAntigravity
 The project was originally developed from EasyAntigravity Lite. The original
 MIT copyright notice, Copyright (c) 2026 Astwarp, is retained in [LICENSE](LICENSE).
 
-The long-conversation performance fixes reference EasyAntigravity Lite v4.0.6
-and ddsy2001's contribution in [issue #20](https://github.com/DSDS-CMHL/EasyAntigravity/issues/20).
+The long-conversation performance fixes reference EasyAntigravity Lite v4.0.7,
+including ddsy2001's contributions in commits
+[`3a0695d`](https://github.com/DSDS-CMHL/EasyAntigravity/commit/3a0695d),
+[`7bb0411`](https://github.com/DSDS-CMHL/EasyAntigravity/commit/7bb0411), and
+[`884b69d`](https://github.com/DSDS-CMHL/EasyAntigravity/commit/884b69d).
+The CDP port selection follows the corresponding release change in
+[`1e14bd8`](https://github.com/DSDS-CMHL/EasyAntigravity/commit/1e14bd8).
+The adapted portions cover read-only context fallback, CSRF-token redaction
+classification, CDP port selection, and Antigravity 2.36 settings
+translations. Antigravity++ retains its own release workflow, launcher UI,
+account features, and compatibility layers.
 
 ## Antigrative Dashboard / AG Pulse
 

@@ -1,5 +1,13 @@
 # Antigravity++ 更新日志
 
+## v0.1.5（2026-12-02）
+
+- 跟进 EasyAntigravity Lite v4.0.7 中与现有上下文监控直接对应的只读回退链路。
+- 当 Antigravity 隐藏 `--csrf_token` 时，按当前对话优先读取 `conversations/<id>.db`，再回退到 `transcript.jsonl` 尾部；只提取上下文、速度、首 token 和模型统计字段。
+- 增加 `CSRF_TOKEN_REDACTED` 分类与发现退避，避免重复探测已脱敏的命令行令牌。
+- CDP 默认端口被占用时，在本地端口范围内自动选择可用端口，并在启动日志中记录切换结果。
+- 补充 Antigravity 2.36 设置相关汉化词条，更新运行时清单和第三方致谢。
+
 ## v0.1.4（2026-11-27）
 
 - 适配新版 Antigravity 切换账号时读取的 `authStateWithContextSentinelKey` 状态，同步写入 OAuth protobuf、用户状态和 `cloudcode.userState`，避免客户端沿用旧账号状态后回到登录页。

@@ -259,6 +259,29 @@ test('a full context fills the circle and unknown capacity never invents a perce
   f.win.__easyagContext.dispose();
 });
 
+test('local transcript samples show token counts and estimated capacity without inventing speed', () => {
+  const f = fixture(); f.install();
+  const sample = result();
+  sample.source = 'transcript';
+  sample.context = {
+    usedTokens: 477000,
+    maxTokens: 512000,
+    maxTokensEstimated: true,
+    usedFraction: null,
+    cacheReadTokens: 400000,
+    outputTokens: 350,
+    model: '',
+    endpointModel: 'gemini-4-neon-xhigh'
+  };
+  sample.speed = null;
+  f.win.__easyagContext.receive(f.sent[0].requestId, sample);
+  assert.equal(f.shadow.getElementById('context-value').textContent, '477K');
+  assert.match(f.shadow.getElementById('usage').textContent, /477K \/ ~512K tokens（参考） · 缓存 400K/);
+  assert.equal(f.shadow.getElementById('speed').textContent, '暂不支持');
+  assert.match(f.shadow.getElementById('updated').textContent, /transcript\.jsonl/);
+  f.win.__easyagContext.dispose();
+});
+
 test('endpoint model does not leak across a model switch when new endpoint is pending', () => {
   const f = fixture(); f.install();
   f.win.__easyagContext.receive(f.sent[0].requestId, {

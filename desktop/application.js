@@ -17,6 +17,8 @@ const { createApi } = require('./api');
 const { LanguageService } = require('../adapters/desktop/language-service');
 const { readCurrentCredentials } = require('../features/antigravity-credentials');
 const { ContextMonitor } = require('../features/context-monitor');
+const { ConversationDbContext } = require('../features/conversation-db-context');
+const { TranscriptContext } = require('../features/transcript-context');
 const { QuotaMonitor } = require('../features/quota-monitor');
 const { createProxyFetch } = require('../features/network');
 const { createOAuthLogin } = require('../features/oauth-login');
@@ -46,7 +48,9 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
   let dictionary = loadDictionary(rootDir, dataDir);
   const host = createHost({ native, testMode, events });
   const languageService = new LanguageService({ profile: desktop.profile });
-  const contextMonitor = new ContextMonitor(languageService);
+  const contextMonitor = new ContextMonitor(languageService, {
+    fallback: new ConversationDbContext({ fallback: new TranscriptContext() })
+  });
   const quotaMonitor = new QuotaMonitor(languageService);
   const accountStore = new AccountStore(dataDir);
   let session;
@@ -85,6 +89,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
     languageService.profile = target.profile;
     languageService.target = target.id;
     languageService.parentPid = pid;
+    cdp.pinnedPort = Boolean(pid);
     contextMonitor.reset();
     quotaMonitor.reset();
   } });

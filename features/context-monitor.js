@@ -187,8 +187,9 @@ function slimGeneratorItem(item) {
 const MAX_CACHED_CONVERSATIONS = 8;
 
 class ContextMonitor {
-  constructor(client) {
+  constructor(client, { fallback = null } = {}) {
     this.client = client;
+    this.fallback = fallback;
     this.generation = 0;
     this.pending = new Map();
     this.cache = new Map();
@@ -211,7 +212,19 @@ class ContextMonitor {
     const signal = AbortSignal.any([AbortSignal.timeout(20000), this.controller.signal]);
     try {
       // Verify the same account and backend both before and after collecting.
-      const server = await this.client.discover();
+      let server;
+      try {
+        server = await this.client.discover();
+      } catch (error) {
+        if (error?.code === 'CSRF_TOKEN_REDACTED' && this.fallback) {
+          const local = await this.fallback.sample(id);
+          if (generation !== this.generation || !local) {
+            return { conversationId: id, state: 'unavailable', context: null, speed: null };
+          }
+          return local;
+        }
+        throw error;
+      }
       const firstStatus = await this.client.call('GetUserStatus', {}, signal);
       const identity = accountScope(firstStatus);
       const scope = `${server.pid}:${server.port}:${server.csrf}:${identity}`;
@@ -265,6 +278,7 @@ class ContextMonitor {
     this.cacheScope = '';
     this.controller.abort();
     this.controller = new AbortController();
+    this.fallback?.reset?.();
   }
 }
 

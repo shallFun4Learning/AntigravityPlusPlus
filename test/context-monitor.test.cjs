@@ -1,11 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fsSync = require('node:fs');
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const { ContextMonitor, summarizeMetadata, resolveEndpointModel, seconds } = require('../features/context-monitor');
+const { ConversationDbContext, conversationDbPath, decodeGenMetadata } = require('../features/conversation-db-context');
+const { TranscriptContext, transcriptPath, inferReferenceMaxTokens } = require('../features/transcript-context');
 const { QuotaMonitor } = require('../features/quota-monitor');
 const { LanguageService } = require('../adapters/desktop/language-service');
 const { serverFromDiscovery, serverFromDaemon, parseNetstat, parsePs, parseLsof } = require('../adapters/desktop/language-service-discovery');
@@ -366,4 +369,165 @@ test('endpoint model extracts Protobuf 1.19 responseModel separately from UI dis
   assert.equal(resolveEndpointModel({ chatModel: { model: 'gemini-3.8-flash-k' } }), 'gemini-3.8-flash-k');
   assert.equal(resolveEndpointModel({ chatModel: { responseModel: 'bad\nvalue' } }), null);
   assert.equal(resolveEndpointModel({ chatModel: { responseModel: '<script>' } }), null);
+});
+
+test('redacted CSRF tokens are classified and discovery backs off repeated probes', async () => {
+  const rows = [{ pid: 12, command: '/app/language_server_macos_arm --read_host_bridge_token_from_stdin', ports: new Set([4001]) }];
+  assert.throws(
+    () => serverFromDiscovery('listening on random port at 4001 for HTTP\n', rows),
+    error => error?.code === 'CSRF_TOKEN_REDACTED'
+  );
+
+  let processCalls = 0;
+  const client = new LanguageService({
+    profile: 'unused',
+    processes: async () => { processCalls++; return rows; },
+    readLog: async () => 'listening on random port at 4001 for HTTP\n'
+  });
+  await assert.rejects(client.discover(), error => error?.code === 'CSRF_TOKEN_REDACTED');
+  await assert.rejects(client.discover(), error => error?.code === 'CSRF_TOKEN_REDACTED');
+  assert.equal(processCalls, 1);
+  client.reset();
+  await assert.rejects(client.discover(), error => error?.code === 'CSRF_TOKEN_REDACTED');
+  assert.equal(processCalls, 2);
+});
+
+test('transcript fallback reads only the latest planner token record and caches unchanged files', async t => {
+  const brainDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'easyag-transcript-'));
+  t.after(() => fsSync.rmSync(brainDir, { recursive: true, force: true }));
+  assert.equal(transcriptPath('../escape', brainDir), null);
+  const file = transcriptPath(id, brainDir);
+  fsSync.mkdirSync(path.dirname(file), { recursive: true });
+  const filler = JSON.stringify({ type: 'USER_INPUT', content: 'x'.repeat(2000) }) + '\n';
+  const targetLine = JSON.stringify({
+    type: 'PLANNER_RESPONSE',
+    model: 'gemini-4-neon-xhigh',
+    input_tokens: 77000,
+    cache_read_tokens: 400000,
+    output_tokens: 350,
+    content: 'secret response',
+    thinking: 'secret reasoning'
+  }) + '\n';
+  fsSync.writeFileSync(file, filler.repeat(160) + targetLine, 'utf8');
+
+  let tailReads = 0;
+  const { readFileTail } = require('../features/transcript-context');
+  const context = new TranscriptContext({
+    brainDir,
+    readTail: async (filePath, bytes) => {
+      tailReads++;
+      return readFileTail(filePath, bytes);
+    }
+  });
+  const first = await context.sample(id);
+  assert.equal(first.state, 'live');
+  assert.equal(first.source, 'transcript');
+  assert.equal(first.context.usedTokens, 477000);
+  assert.equal(first.context.cacheReadTokens, 400000);
+  assert.equal(first.context.outputTokens, 350);
+  assert.equal(first.context.maxTokens, 512000);
+  assert.equal(first.context.maxTokensEstimated, true);
+  assert.equal(first.context.endpointModel, 'gemini-4-neon-xhigh');
+  assert.doesNotMatch(JSON.stringify(first), /secret response|secret reasoning/);
+  assert.equal((await context.sample(id)).context.usedTokens, 477000);
+  assert.equal(tailReads, 1);
+
+  const hugeFile = transcriptPath(otherId, brainDir);
+  fsSync.mkdirSync(path.dirname(hugeFile), { recursive: true });
+  fsSync.writeFileSync(hugeFile, targetLine + filler.repeat(160), 'utf8');
+  assert.equal((await context.sample(otherId)).context.usedTokens, 477000);
+  assert.equal(inferReferenceMaxTokens('gemini-4-neon-xhigh', 600000), 1000000);
+  assert.equal(inferReferenceMaxTokens('gemini-2.5-pro', 10000), 1000000);
+  assert.equal(inferReferenceMaxTokens('claude-sonnet-4', 10000), 200000);
+  assert.equal(inferReferenceMaxTokens('claude-opus-4-6-1m', 10000), 1000000);
+  assert.equal(inferReferenceMaxTokens('unknown-model', 10000), null);
+});
+
+test('context monitor uses local fallback only for redacted CSRF discovery', async () => {
+  let fallbackCalls = 0;
+  const fallbackSample = {
+    conversationId: id,
+    state: 'live',
+    source: 'transcript',
+    sampledAt: Date.now(),
+    context: { usedTokens: 12000, maxTokens: 512000, maxTokensEstimated: true, usedFraction: 12000 / 512000, cacheReadTokens: 8000, outputTokens: 100, model: '', endpointModel: 'gemini-4-neon-xhigh' },
+    speed: null
+  };
+  let mode = 'generic';
+  const client = {
+    discover: async () => {
+      if (mode === 'redacted') throw Object.assign(new Error('redacted'), { code: 'CSRF_TOKEN_REDACTED' });
+      throw new Error('generic failure');
+    },
+    reset() {}
+  };
+  const monitor = new ContextMonitor(client, {
+    fallback: {
+      sample: async () => { fallbackCalls++; return fallbackSample; },
+      reset() {}
+    }
+  });
+  assert.equal((await monitor.sample(id)).state, 'unavailable');
+  assert.equal(fallbackCalls, 0);
+  mode = 'redacted';
+  assert.equal((await monitor.sample(id)).source, 'transcript');
+  assert.equal(fallbackCalls, 1);
+});
+
+test('conversation database fallback restores sanitized context and speed metadata', { skip: (() => {
+  try { require('node:sqlite'); return false; } catch { return true; }
+})() }, async t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const directory = fsSync.mkdtempSync(path.join(os.tmpdir(), 'easyag-convdb-'));
+  t.after(() => fsSync.rmSync(directory, { recursive: true, force: true }));
+  assert.equal(conversationDbPath('../escape', directory), null);
+
+  const encodeVarint = value => {
+    const bytes = [];
+    let current = BigInt(value);
+    while (current >= 0x80n) {
+      bytes.push(Number((current & 0x7fn) | 0x80n));
+      current >>= 7n;
+    }
+    bytes.push(Number(current));
+    return Buffer.from(bytes);
+  };
+  const fieldVarint = (field, value) => Buffer.concat([encodeVarint((field << 3) | 0), encodeVarint(value)]);
+  const fieldBytes = (field, value) => {
+    const bytes = typeof value === 'string' ? Buffer.from(value, 'utf8') : value;
+    return Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(bytes.length), bytes]);
+  };
+  const makeRow = ({ used, max, output, thinking, responseOutput, duration, ttft }) => {
+    const usage = Buffer.concat([fieldVarint(3, output), fieldBytes(7, 'message-id'), fieldVarint(9, thinking), fieldVarint(10, responseOutput)]);
+    const context = Buffer.concat([fieldVarint(1, used), fieldVarint(4, max)]);
+    const chatModel = Buffer.concat([
+      fieldBytes(1, 'secret prompt'),
+      fieldBytes(4, usage),
+      fieldBytes(9, fieldBytes(10, context)),
+      fieldBytes(11, fieldVarint(1, duration)),
+      fieldBytes(12, fieldVarint(1, ttft)),
+      fieldBytes(19, 'gemini-4-neon'),
+      fieldBytes(21, 'Gemini 4 Neon')
+    ]);
+    return Buffer.concat([fieldBytes(4, 'execution-id'), fieldBytes(1, chatModel)]);
+  };
+
+  assert.deepEqual(decodeGenMetadata(Buffer.from([0x0b, 0xff])), {});
+  const file = conversationDbPath(id, directory);
+  const database = new DatabaseSync(file);
+  database.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER NOT NULL DEFAULT 0)');
+  const row = makeRow({ used: 158200, max: 512000, output: 2257, thinking: 967, responseOutput: 1290, duration: 5, ttft: 15 });
+  database.prepare('INSERT INTO gen_metadata (idx, data, size) VALUES (?, ?, ?)').run(1, row, row.length);
+  database.close();
+
+  const context = new ConversationDbContext({ conversationsDir: directory });
+  const result = await context.sample(id);
+  assert.equal(result.state, 'live');
+  assert.equal(result.source, 'conversation-db');
+  assert.equal(result.context.usedTokens, 158200);
+  assert.equal(result.context.model, 'Gemini 4 Neon');
+  assert.equal(result.context.endpointModel, 'gemini-4-neon');
+  assert.equal(result.speed.tokensPerSecond, 1290 / 5);
+  assert.equal(result.speed.ttftSeconds, 15);
+  assert.doesNotMatch(JSON.stringify(result), /secret prompt|execution-id|message-id/);
 });
