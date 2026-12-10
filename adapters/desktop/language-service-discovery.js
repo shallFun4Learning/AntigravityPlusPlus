@@ -47,13 +47,34 @@ function ideProcess(command) {
     && !/--(?:enable_lsp|standalone)(?:\s|=|$)/.test(command);
 }
 
+function ideHubProcess(command) {
+  return /(?:^|[\/\\])agy(?:\.exe)?(?=\s|$)/i.test(command)
+    && /(?:^|\s)--hub(?:\s|=|$)/.test(command)
+    && !/--enable_lsp(?:\s|=|$)/.test(command);
+}
+
+function ideServerProcess(command) {
+  return /(?:^|[\/\\])language_server_(?:windows|linux|macos|darwin)(?:_(?:x64|arm64|arm))?(?:\.exe)?(?:\s|$)/i.test(command)
+    ? ideProcess(command)
+    : ideHubProcess(command);
+}
+
 function parseIdePs(text, uid, parentPid) {
-  return text.split(/\r?\n/).flatMap(line => {
+  const rows = text.split(/\r?\n/).flatMap(line => {
     const match = line.match(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/);
-    if (!match || Number(match[2]) !== uid || (parentPid && Number(match[3]) !== parentPid)
-      || !/(?:^|[\/\\])language_server_(?:linux|macos|darwin)(?:_(?:x64|arm64|arm))?(?:\s|$)/.test(match[4])
-      || !ideProcess(match[4])) return [];
+    if (!match || Number(match[2]) !== uid) return [];
     return [{ pid: Number(match[1]), parentPid: Number(match[3]), command: match[4] }];
+  });
+  const byPid = new Map(rows.map(row => [row.pid, row]));
+  return rows.filter(row => {
+    if (!ideServerProcess(row.command)) return false;
+    if (!Number.isSafeInteger(parentPid) || parentPid <= 0) return true;
+    let ancestorPid = row.parentPid;
+    for (let hop = 0; hop < 4 && ancestorPid > 0; hop++) {
+      if (ancestorPid === parentPid) return true;
+      ancestorPid = byPid.get(ancestorPid)?.parentPid;
+    }
+    return false;
   });
 }
 
@@ -62,18 +83,19 @@ async function discoverProcesses({ platform = process.platform, execute = run, u
   if (platform === 'win32') {
     // Current Windows user only. Do not select another user's logged-in backend.
     const processFilter = target === 'ide'
-      ? "Name='language_server_windows_x64.exe' OR Name='language_server_windows_arm.exe'"
+      ? "Name='language_server_windows_x64.exe' OR Name='language_server_windows_arm.exe' OR Name='language_server_windows_arm64.exe' OR Name='agy.exe'"
       : "Name='language_server.exe'";
     const modeFilter = target === 'ide'
-      ? '$_.CommandLine -match "--subclient_type(?:=|\\s+)ide(?:\\s|$)" -and $_.CommandLine -notmatch "--(?:enable_lsp|standalone)(?:\\s|=|$)"'
+      ? '((($_.Name -eq "agy.exe") -and $_.CommandLine -match "(?:^|\\s)--hub(?:\\s|=|$)" -and $_.CommandLine -notmatch "--enable_lsp(?:\\s|=|$)") -or (($_.Name -ne "agy.exe") -and $_.CommandLine -match "--subclient_type(?:=|\\s+)ide(?:\\s|$)" -and $_.CommandLine -notmatch "--(?:enable_lsp|standalone)(?:\\s|=|$)"))'
       : '$_.CommandLine -match "(?:^|\\s)--standalone(?:\\s|=|$)"';
-    const parentFilter = target === 'ide' && Number.isSafeInteger(parentPid) && parentPid > 0
-      ? ` -and $_.ParentProcessId -eq ${parentPid}` : '';
-    const script = `$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "${processFilter}" | Where-Object { ${modeFilter}${parentFilter} -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid } | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress`;
+    const lineageFilter = target === 'ide' && Number.isSafeInteger(parentPid) && parentPid > 0
+      ? `$inside=$_.ProcessId -eq ${parentPid}; $ancestor=$_.ParentProcessId; for($hop=0; !$inside -and $hop -lt 4 -and $ancestor -gt 0; $hop++){ if($ancestor -eq ${parentPid}){$inside=$true;break}; $parent=Get-CimInstance Win32_Process -Filter "ProcessId = $ancestor"; if(!$parent){break}; $ancestor=$parent.ParentProcessId }; $inside`
+      : '$true';
+    const script = `$sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; Get-CimInstance Win32_Process -Filter "${processFilter}" | Where-Object { ${modeFilter} -and (Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq $sid } | Where-Object { ${lineageFilter} } | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress`;
     const { stdout } = await execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], options);
     const parsed = stdout.trim() ? JSON.parse(stdout.replace(/^\uFEFF/, '')) : [];
     const rows = (Array.isArray(parsed) ? parsed : [parsed]).filter(row => Number.isSafeInteger(row?.ProcessId) && row.ProcessId > 0
-      && (target !== 'ide' || (ideProcess(row.CommandLine || '') && (!parentPid || row.ParentProcessId === parentPid))));
+      && (target !== 'ide' || ideServerProcess(row.CommandLine || '')));
     if (!rows.length) return [];
     const sockets = await execute('netstat.exe', ['-ano', '-p', 'tcp'], options);
     const ports = parseNetstat(sockets.stdout);
@@ -167,4 +189,4 @@ function logPaths(profile) {
   ])];
 }
 
-module.exports = { discoverProcesses, serverFromDiscovery, serverFromDaemon, logPaths, parsePs, parseIdePs, ideProcess, parseNetstat, parseLsof };
+module.exports = { discoverProcesses, serverFromDiscovery, serverFromDaemon, logPaths, parsePs, parseIdePs, ideProcess, ideHubProcess, ideServerProcess, parseNetstat, parseLsof };

@@ -1,5 +1,10 @@
 # Antigravity++ 更新日志
 
+## 未发布
+
+- Hub 桌面版切换账号时，若 `~/.gemini/antigravity` 已存在，同步更新其回退凭据；IDE 仍使用独立凭据路径。
+- IDE 后台发现兼容新版 Electron 子进程启动的 `agy --hub`，并保留同用户、IDE 进程树与监听端口校验。
+
 ## v0.1.5（2026-12-02）
 
 - 跟进 EasyAntigravity Lite v4.0.7 中与现有上下文监控直接对应的只读回退链路。

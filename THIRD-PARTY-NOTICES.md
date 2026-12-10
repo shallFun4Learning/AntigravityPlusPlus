@@ -31,6 +31,10 @@ are adapted from this project. Antigravity++ does not bundle its installer, SDK 
 
 Language-service discovery for Antigravity Desktop 2.34 references the daemon
 descriptor format documented by the [AGY Context Dashboard community fork](https://github.com/wycocoyu/agy-context-dashboard/releases/tag/v0.9.6).
+The IDE `agy --hub` process matching and macOS Electron-bundle discovery also
+reference that fork's compatibility work in
+[`3c68e60`](https://github.com/wycocoyu/agy-context-dashboard/commit/3c68e60),
+adapted to Antigravity++'s existing current-user, IDE-lineage, and live-port checks.
 
 MIT License
 
@@ -63,7 +67,11 @@ in AntigravityPlusPlus reference this project. The account store, switch
 workflow, credential adapter, and launcher UI were independently implemented
 for AntigravityPlusPlus and do not bundle source files or assets from
 Antigravity-Manager. The `am-v0.0.2` `state.vscdb` authentication-state
-compatibility behavior is referenced only for the host format update.
+compatibility behavior is referenced only for the host format update. The Hub
+fallback credential path is documented by upstream commit
+[`c38dfce`](https://github.com/lbjlaq/Antigravity-Manager/commit/c38dfce);
+Antigravity++ implements target-scoped handling in its own credential adapter
+without copying that implementation.
 
 The upstream Antigravity-Manager project is distributed under the
 [CC BY-NC-SA 4.0 License](https://github.com/lbjlaq/Antigravity-Manager/blob/main/LICENSE).

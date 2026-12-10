@@ -480,8 +480,9 @@ async function readSqliteValue(dbPath, key) {
   return stdout.trim();
 }
 
-async function readFileCredentialsFromDir(geminiDir, fsImpl = fs) {
+async function readFileCredentialsFromDir(geminiDir, fsImpl = fs, { target = 'hub' } = {}) {
   const candidates = [
+    ...(target === 'hub' ? [path.join(geminiDir, 'antigravity', 'antigravity-oauth-token')] : []),
     path.join(geminiDir, 'antigravity-cli', 'antigravity-oauth-token'),
     path.join(geminiDir, STANDALONE_TOKEN_FILE),
     path.join(geminiDir, 'oauth_creds.json')
@@ -561,7 +562,7 @@ async function readCurrentCredentials({ target = 'hub', targetInfo = {}, runImpl
   const sources = [];
   if (target !== 'ide') sources.push(() => readSystemCredential(runImpl));
   if (dbPath) sources.push(() => readStateDatabase(dbPath, fsImpl));
-  sources.push(() => readFileCredentialsFromDir(geminiDir, fsImpl));
+  sources.push(() => readFileCredentialsFromDir(geminiDir, fsImpl, { target }));
 
   for (const read of sources) {
     try {
@@ -642,7 +643,7 @@ function writeJsonAtomically(file, value) {
   try { fs.chmodSync(file, 0o600); } catch {}
 }
 
-function writeFileCredentialsToDir(geminiDir, account, secrets) {
+function writeFileCredentialsToDir(geminiDir, account, secrets, target = 'hub') {
   const payload = accountPayload(account, secrets);
   const standalonePath = path.join(geminiDir, STANDALONE_TOKEN_FILE);
   const oauthCredsPath = path.join(geminiDir, 'oauth_creds.json');
@@ -653,7 +654,23 @@ function writeFileCredentialsToDir(geminiDir, account, secrets) {
     refresh_token: payload.token.refresh_token,
     expiry: payload.token.expiry
   });
-  return { written: true, paths: [standalonePath, oauthCredsPath] };
+  const paths = [standalonePath, oauthCredsPath];
+  const warnings = [];
+  if (target === 'hub') {
+    const hubDir = path.join(geminiDir, 'antigravity');
+    try {
+      if (fs.statSync(hubDir).isDirectory()) {
+        const hubTokenPath = path.join(hubDir, 'antigravity-oauth-token');
+        try {
+          writeJsonAtomically(hubTokenPath, payload);
+          paths.push(hubTokenPath);
+        } catch (error) {
+          warnings.push(`Hub 文件凭据: ${error.message}`);
+        }
+      }
+    } catch {}
+  }
+  return { written: true, paths, warnings };
 }
 
 function writeSecretTool(payload) {
@@ -752,7 +769,7 @@ async function writeCredentials({ target, targetInfo, account, secrets, writeKey
   let databaseError = null;
 
   try {
-    fileResult = writeFileCredentialsToDir(geminiDir, account, secrets);
+    fileResult = writeFileCredentialsToDir(geminiDir, account, secrets, target);
   } catch (error) {
     fileError = error;
   }
@@ -791,9 +808,9 @@ async function writeCredentials({ target, targetInfo, account, secrets, writeKey
     file: fileResult,
     database: databaseResult,
     keychain: keychainResult,
-    warnings: [fileError, databaseError, keychainError]
+    warnings: [...(fileResult?.warnings || []), fileError, databaseError, keychainError]
       .filter(Boolean)
-      .map(error => error.message)
+      .map(error => typeof error === 'string' ? error : error.message)
   };
 }
 

@@ -52,24 +52,48 @@ test('IDE unknown internals and bounded traversal fail closed; desktop routes st
   assert.equal(currentConversationId({ location: { pathname: '/c/' + id } }, {}), id);
 });
 
-test('IDE process discovery excludes LSP, other users and other parent processes', async () => {
+test('IDE process discovery follows IDE lineage and excludes LSP, other users and unrelated parents', async () => {
   const command = '/app/language_server_macos_arm --subclient_type ide --csrf_token secret';
-  const rows = parseIdePs(`8 501 4 ${command}\n9 501 4 ${command} --enable_lsp\n10 502 4 ${command}\n11 501 5 ${command}`, 501, 4);
-  assert.deepEqual(rows.map(row => row.pid), [8]);
+  const hubCommand = '/Applications/Antigravity IDE.app/Contents/Resources/app/bin/agy --hub --hub-port 8080';
+  const rows = parseIdePs([
+    `4 501 1 /Applications/Antigravity IDE.app/Contents/MacOS/Electron`,
+    `8 501 4 ${command}`,
+    `9 501 4 ${command} --enable_lsp`,
+    `10 502 4 ${command}`,
+    `11 501 5 ${command}`,
+    `12 501 8 ${hubCommand}`,
+    `13 501 5 ${hubCommand}`
+  ].join('\n'), 501, 4);
+  assert.deepEqual(rows.map(row => row.pid), [8, 12]);
   const calls = [];
   const execute = async (file, args) => {
     calls.push([file, args]);
     if (file === 'powershell.exe') return { stdout: JSON.stringify([
       { ProcessId: 8, ParentProcessId: 4, CommandLine: command },
-      { ProcessId: 9, ParentProcessId: 4, CommandLine: command + ' --enable_lsp' },
-      { ProcessId: 11, ParentProcessId: 5, CommandLine: command }
+      { ProcessId: 12, ParentProcessId: 8, CommandLine: hubCommand }
     ]) };
     return { stdout: '  TCP 127.0.0.1:8080 0.0.0.0:0 LISTENING 8' };
   };
   const found = await discoverProcesses({ platform: 'win32', target: 'ide', parentPid: 4, execute });
-  assert.deepEqual(found.map(row => row.pid), [8]);
+  assert.deepEqual(found.map(row => row.pid), [8, 12]);
   assert.deepEqual([...found[0].ports], [8080]);
+  assert.deepEqual([...found[1].ports], []);
   assert.match(calls[0][1].join(' '), /GetOwnerSid/);
+  assert.match(calls[0][1].join(' '), /--hub/);
+  assert.match(calls[0][1].join(' '), /for\(\$hop=0/);
+});
+
+test('IDE process discovery recognizes newer macOS Electron-bundled agy hub', async () => {
+  const electron = '/Applications/Antigravity IDE.app/Contents/MacOS/Electron';
+  const hub = '/Applications/Antigravity IDE.app/Contents/Resources/app/bin/agy --hub --hub-port 8080';
+  const execute = async file => {
+    if (file === 'ps') return { stdout: `100 501 1 ${electron}\n101 501 100 ${hub}\n102 501 1 ${hub}` };
+    if (file === '/usr/sbin/lsof') return { stdout: 'p101\nn127.0.0.1:8080\np102\nn127.0.0.1:8081' };
+    throw new Error(`Unexpected command ${file}`);
+  };
+  const found = await discoverProcesses({ platform: 'darwin', target: 'ide', parentPid: 100, uid: 501, execute });
+  assert.deepEqual(found.map(row => row.pid), [101]);
+  assert.deepEqual([...found[0].ports], [8080]);
 });
 
 test('IDE probes only PID-owned ports and validates a read-only service; ambiguous backends are refused', async t => {

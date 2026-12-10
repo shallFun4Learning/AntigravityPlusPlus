@@ -74,6 +74,35 @@ test('file credentials are written with restrictive permissions', t => {
   }
 });
 
+test('Hub account switching syncs its existing fallback credential without creating the directory', t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-hub-token-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  const hubDir = path.join(temp, 'antigravity');
+  fs.mkdirSync(hubDir);
+  const result = writeFileCredentialsToDir(temp, account(), secrets(), 'hub');
+  const hubTokenPath = path.join(hubDir, 'antigravity-oauth-token');
+  const hubToken = JSON.parse(fs.readFileSync(hubTokenPath, 'utf8'));
+  assert.equal(hubToken.token.refresh_token, 'refresh-value');
+  assert.equal(hubToken.id_token_email, 'test@example.com');
+  assert.ok(result.paths.includes(hubTokenPath));
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(hubTokenPath).mode & 0o777, 0o600);
+  }
+
+  const withoutHubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-no-hub-'));
+  t.after(() => fs.rmSync(withoutHubDir, { recursive: true, force: true }));
+  const noHubResult = writeFileCredentialsToDir(withoutHubDir, account(), secrets(), 'hub');
+  assert.equal(fs.existsSync(path.join(withoutHubDir, 'antigravity')), false);
+  assert.equal(noHubResult.paths.some(file => file.endsWith(path.join('antigravity', 'antigravity-oauth-token'))), false);
+
+  const ideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-ide-token-'));
+  t.after(() => fs.rmSync(ideDir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(ideDir, 'antigravity'));
+  const ideResult = writeFileCredentialsToDir(ideDir, account(), secrets(), 'ide');
+  assert.equal(fs.existsSync(path.join(ideDir, 'antigravity', 'antigravity-oauth-token')), false);
+  assert.equal(ideResult.paths.some(file => file.endsWith(path.join('antigravity', 'antigravity-oauth-token'))), false);
+});
+
 test('state.vscdb injection backs up the database and writes the current account', async t => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-vscdb-'));
   t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
@@ -135,6 +164,29 @@ test('file credentials prefer standalone state and read oauth_creds expiry_date'
   const fallback = await readFileCredentialsFromDir(temp);
   assert.equal(fallback.refreshToken, 'oauth-refresh');
   assert.equal(fallback.expiryTimestamp, 2_000_000_000_000);
+});
+
+test('file credential import selects the Hub fallback only for the Hub target', async t => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-import-target-'));
+  t.after(() => fs.rmSync(temp, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(temp, 'antigravity'));
+  fs.mkdirSync(path.join(temp, 'antigravity-cli'));
+  fs.writeFileSync(path.join(temp, 'antigravity', 'antigravity-oauth-token'), JSON.stringify({
+    token: { refresh_token: 'hub-refresh' },
+    id_token_email: 'hub@example.com'
+  }));
+  fs.writeFileSync(path.join(temp, 'antigravity-cli', 'antigravity-oauth-token'), JSON.stringify({
+    token: { refresh_token: 'cli-refresh' },
+    id_token_email: 'cli@example.com'
+  }));
+
+  const hubCredential = await readFileCredentialsFromDir(temp, fs, { target: 'hub' });
+  assert.equal(hubCredential.email, 'hub@example.com');
+  assert.equal(hubCredential.refreshToken, 'hub-refresh');
+
+  const ideCredential = await readFileCredentialsFromDir(temp, fs, { target: 'ide' });
+  assert.equal(ideCredential.email, 'cli@example.com');
+  assert.equal(ideCredential.refreshToken, 'cli-refresh');
 });
 
 test('system credential reader decodes macOS keychain payload', async () => {
