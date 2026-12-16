@@ -272,6 +272,172 @@ function mockClient() {
     metadata: async () => [chat()], reset() {} };
 }
 
+function frame(body, flags = 0) {
+  const payload = Buffer.from(JSON.stringify(body));
+  const header = Buffer.alloc(5);
+  header[0] = flags;
+  header.writeUInt32BE(payload.length, 1);
+  return Buffer.concat([header, payload]);
+}
+
+test('desktop compaction reads a bounded tail and a single usage frame without exposing conversation content', async t => {
+  const calls = [];
+  let closed = false;
+  const server = http.createServer(async (request, response) => {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = Buffer.concat(chunks);
+    const method = request.url.split('/').at(-1);
+    if (method === 'StreamAgentStateUpdates') {
+      calls.push({ method, body, type: request.headers['content-type'] });
+      response.on('close', () => { closed = true; });
+      const usage = frame({ update: { conversationId: id, contextWindowUsage: { estimatedTokensUsed: '18',
+        tokenGroups: [{ private: 'private text' }] } } });
+      response.write(Buffer.concat([frame({ update: { other: true } }), usage.subarray(0, 3)]));
+      setImmediate(() => response.write(usage.subarray(3)));
+      return;
+    }
+    const input = JSON.parse(body);
+    calls.push({ method, input });
+    if (method === 'GetUserStatus') return response.end(JSON.stringify({ userStatus: { email: 'test@example.test' } }));
+    if (method === 'GetCascadeTrajectorySteps') return response.end(JSON.stringify({
+      cascadeId: id, numTotalSteps: 102, steps: [
+        { type: 'PLANNER_RESPONSE', body: 'private text' }, { type: 'CORTEX_STEP_TYPE_CHECKPOINT' }
+      ]
+    }));
+    response.end(JSON.stringify({ cascadeId: id, numTotalGeneratorMetadata: 1,
+      generatorMetadata: [{ ...chat(90), stepIndices: [98, 99, 100] }] }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = new LanguageService();
+  t.after(() => { client.reset(); server.closeAllConnections(); server.close(); });
+  client.server = { pid: 9, port: server.address().port, csrf: 'fixture' };
+  client.discoveredAt = Date.now();
+  const monitor = new ContextMonitor(client);
+  const sample = await monitor.sample(id);
+  assert.equal(sample.context.usedTokens, 18);
+  assert.equal(sample.context.usedFraction, .18);
+  assert.equal(sample.context.postCompactionEstimated, true);
+  assert.equal(sample.speed.tokensPerSecond, 50);
+  assert.equal((await monitor.sample(id)).context.usedTokens, 18);
+  assert.equal(closed, true);
+  assert.doesNotMatch(JSON.stringify([sample, ...monitor.cache.values()]), /private text|tokenGroups|example.test|fixture/);
+  assert.deepEqual(calls.find(call => call.method === 'GetCascadeTrajectorySteps').input,
+    { cascadeId: id, stepOffset: 100, trajectoryVerbosity: 3 });
+  const streams = calls.filter(call => call.method === 'StreamAgentStateUpdates');
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].type, 'application/connect+json');
+  assert.deepEqual(streams[0].body, frame({ conversationId: id, initialStepsPageBounds: { startIndex: 0, endIndex: 1 },
+    trajectoryVerbosity: 1, disableRehydration: true }));
+  assert.equal(calls.some(call => call.method === 'GetCascadeTrajectory'), false);
+});
+
+test('invalid, oversized or mismatched usage frames are discarded without losing the statistics endpoint', async t => {
+  const contextWindowUsage = { estimatedTokensUsed: 23 };
+  const oversized = Buffer.alloc(5);
+  oversized.writeUInt32BE(2 * 1024 * 1024 + 1, 1);
+  const packets = [
+    oversized, frame({ contextWindowUsage }, 1), frame({ contextWindowUsage }, 2),
+    frame({ contextWindowUsage }).subarray(0, 9), frame({ contextWindowUsage: { estimatedTokensUsed: 'private text' } }),
+    frame({ conversationId: otherId, update: { conversationId: id, contextWindowUsage } }),
+    frame({ update: { status: 'RUNNING', contextWindowUsage } }), frame({ contextWindowUsage })
+  ];
+  const server = http.createServer((request, response) => { request.resume(); response.end(packets.shift()); });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const client = new LanguageService();
+  t.after(() => { client.reset(); server.closeAllConnections(); server.close(); });
+  client.server = { pid: 9, port: server.address().port, csrf: 'fixture' };
+  const signal = new AbortController().signal;
+  const count = packets.length;
+  for (let index = 1; index < count; index++) assert.equal(await client.contextWindowUsage(id, signal), null);
+  assert.equal(await client.contextWindowUsage(id, signal), 23);
+  assert.equal(packets.length, 0);
+});
+
+test('checkpoint retries require a drop over 10%, while explicit compaction accepts a smaller decrease', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const client = mockClient();
+  const items = [{ ...chat(80), stepIndices: [12] }];
+  const samples = [80, 72, 30, 29];
+  let marker = { index: 13, explicit: false };
+  Object.assign(client, { target: 'hub', supportsIncrementalMetadata: true, metadata: async () => items,
+    compactionMarker: async () => marker, contextWindowUsage: async () => samples.shift() });
+  const monitor = new ContextMonitor(client);
+  assert.equal((await monitor.sample(id)).retryAfterMs, 3000);
+  assert.equal((await monitor.sample(id)).context.usedTokens, 80);
+  assert.equal(samples.length, 3);
+  t.mock.timers.tick(3000);
+  const unchanged = await monitor.sample(id);
+  assert.equal(unchanged.context.usedTokens, 80);
+  assert.equal(unchanged.retryAfterMs, 15000);
+  t.mock.timers.tick(15000);
+  assert.equal((await monitor.sample(id)).context.usedTokens, 30);
+  t.mock.timers.tick(60000);
+  assert.equal((await monitor.sample(id)).context.usedTokens, 30);
+  marker = { index: 15, explicit: true };
+  assert.equal((await monitor.sample(id)).context.usedTokens, 29);
+  assert.equal(samples.length, 0);
+  marker = null;
+  items.push({ ...chat(32), stepIndices: [16] });
+  const latest = await monitor.sample(id);
+  assert.equal(latest.context.usedTokens, 32);
+  assert.equal(latest.context.postCompactionEstimated, undefined);
+});
+
+test('unavailable usage stops after three attempts and a changed identity discards the result', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const client = mockClient();
+  let attempts = 0;
+  Object.assign(client, { target: 'hub', supportsIncrementalMetadata: true,
+    metadata: async () => [{ ...chat(80), stepIndices: [12] }],
+    compactionMarker: async () => ({ index: 13, explicit: true }),
+    contextWindowUsage: async () => { attempts++; throw new Error('unavailable'); } });
+  const monitor = new ContextMonitor(client);
+  for (const wait of [0, 3000, 15000, 60000]) {
+    t.mock.timers.tick(wait);
+    assert.equal((await monitor.sample(id)).context.usedTokens, 80);
+  }
+  assert.equal(attempts, 3);
+  client.contextWindowUsage = async () => {
+    client.call = async () => ({ userStatus: { email: 'changed@example.test' } });
+    return 20;
+  };
+  assert.equal((await monitor.sample(otherId)).state, 'unavailable');
+  assert.equal(monitor.cache.has(otherId), false);
+});
+
+test('running, incomplete, unrelated and mismatched step pages cannot trigger usage sampling', async () => {
+  const client = new LanguageService();
+  client.server = {};
+  const signal = new AbortController().signal;
+  const steps = [{ type: 'CORTEX_STEP_TYPE_CONTEXT_COMPACTION' }, { type: 'CHECKPOINT' }];
+  for (const page of [{ status: 'RUNNING', steps }, { steps, numTotalSteps: 30 }, { steps, cascadeId: otherId },
+    { steps: [...steps, { type: 'PLANNER_RESPONSE' }] }, { steps: [{ type: 'COMPACTION', metadata: { startedAt: 'now' } }] }]) {
+    client.request = async () => page;
+    assert.equal(await client.compactionMarker(id, 9, signal), null);
+  }
+  client.request = async () => ({ steps });
+  assert.deepEqual(await client.compactionMarker(id, 9, signal), { index: 9, explicit: true, time: null });
+  client.target = 'ide';
+  assert.equal(await client.compactionMarker(id, 9, signal), null);
+});
+
+test('a compaction request does not turn a stale pre-compaction reading into a new estimate', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 100000 });
+  const client = mockClient();
+  const samples = [70, 12];
+  Object.assign(client, { target: 'hub', supportsIncrementalMetadata: true,
+    metadata: async () => [{ ...chat(70), stepIndices: [0] }, { ...chat(72), stepIndices: [1] }],
+    compactionMarker: async () => ({ index: 1, explicit: true }),
+    contextWindowUsage: async () => samples.shift() });
+  const monitor = new ContextMonitor(client);
+  assert.equal((await monitor.sample(id)).context.postCompactionEstimated, undefined);
+  t.mock.timers.tick(3100);
+  assert.equal((await monitor.sample(id)).context.usedTokens, 12);
+});
+
 test('monitor merges concurrent requests and sends only statistics, never identity or credentials', async () => {
   const client = mockClient(), monitor = new ContextMonitor(client);
   let count = 0;

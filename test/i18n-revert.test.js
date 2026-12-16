@@ -84,6 +84,36 @@ window.__easyagI18n.dispose();
 assert.equal(dynamicNodes[0].nodeValue, 'You have used some of your 5-hour limit, it will fully refresh in 3 hours, 4 minutes.');
 assert.equal(dynamicNodes[1].nodeValue, '2 active conversations');
 
+const labels = [
+  ['Hide from Sidebar', '从侧边栏隐藏'],
+  ['Inbox', '收件箱'],
+  ['2/5 steps. Show plan', '2/5 步 · 显示计划'],
+  ['2/5 steps', '2/5 步'],
+  ['Turn 2 of 7', '第 2/7 轮'],
+  ['Load older messages, showing 12 of 121', '加载更早的消息（已显示 12/121 条）'],
+  ['  Project: 博士开题 $& $1  ', '  项目：博士开题 $& $1  '],
+  ['Project: line\nbreak', 'Project: line\nbreak'],
+  ['Project: ' + 'x'.repeat(81), 'Project: ' + 'x'.repeat(81)],
+  ['Turn 1 of 2 more', 'Turn 1 of 2 more']
+];
+const controls = labels.map(([original]) => text(original, body));
+const ignoredLabel = text('Project: private', code);
+nodes.push(...controls, ignoredLabel);
+input.setAttribute('aria-label', 'Project: $&');
+input.setAttribute('title', '1/2 steps. Show plan');
+installI18n(window, document, dictionary, true);
+assert.deepEqual(controls.map(control => control.nodeValue), labels.map(([, expected]) => expected));
+assert.equal(ignoredLabel.nodeValue, 'Project: private');
+assert.equal(input.getAttribute('aria-label'), '项目：$&');
+assert.equal(input.getAttribute('title'), '1/2 步 · 显示计划');
+input.setAttribute('title', '2/2 steps');
+callbacks.at(-1).callback([{ type: 'attributes', target: input }]);
+assert.equal(input.getAttribute('title'), '2/2 步');
+window.__easyagI18n.dispose();
+assert.deepEqual(controls.map(control => control.nodeValue), labels.map(([original]) => original));
+assert.equal(input.getAttribute('aria-label'), 'Project: $&');
+assert.equal(input.getAttribute('title'), '2/2 steps');
+
 installI18n(window, document, dictionary, true);
 const branch = new Element({}, true);
 branch.querySelectorAll = () => { throw new Error('An ignored subtree should never be scanned'); };

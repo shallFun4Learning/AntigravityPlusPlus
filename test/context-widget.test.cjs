@@ -150,6 +150,27 @@ test('widget has a compact context marker; speed appears only in closable detail
   f.win.__easyagContext.dispose();
 });
 
+test('a compaction retry alone refreshes context and labels the new estimate', () => {
+  const widget = fixture();
+  widget.install();
+  widget.win.__easyagContext.receive(widget.sent[0].requestId, { ...result(), retryAfterMs: 3000 });
+  widget.advance(2999); widget.tick();
+  assert.equal(widget.sent.length, 2);
+  widget.advance(1); widget.tick();
+  assert.equal(widget.sent.length, 3);
+  assert.equal(widget.sent[2].type, 'context-metrics');
+  const sample = result();
+  Object.assign(sample.context, { usedTokens: 8000, usedFraction: .08, postCompactionEstimated: true });
+  widget.win.__easyagContext.receive(widget.sent[2].requestId, sample);
+  assert.equal(widget.shadow.getElementById('context-value').textContent, '8');
+  assert.match(widget.shadow.getElementById('trigger').title, /压缩后估算 8%/);
+  assert.match(widget.shadow.getElementById('updated').textContent, /压缩后估算/);
+  widget.advance(15000); widget.tick();
+  assert.equal(widget.sent.length, 3);
+  widget.shadow.getElementById('trigger').events.click();
+  assert.deepEqual(widget.sent.slice(3).map(event => event.type), ['context-metrics']);
+});
+
 test('navigation clears the prior context and ignores a late response from another conversation', () => {
   const f = fixture({ context: true }); f.install();
   const old = f.sent[0];

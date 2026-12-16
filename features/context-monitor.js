@@ -158,7 +158,11 @@ function slimGeneratorItem(item) {
     model: chat.modelOrAlias.model,
     alias: chat.modelOrAlias.alias
   } : undefined;
+  const stepIndex = Array.isArray(item.stepIndices)
+    ? item.stepIndices.reduce((latest, index) => Number.isSafeInteger(index) && index > latest ? index : latest, -1)
+    : -1;
   return {
+    stepIndex,
     executionId: item.executionId,
     responseModel: item.responseModel,
     response_model: item.response_model,
@@ -185,6 +189,49 @@ function slimGeneratorItem(item) {
 }
 
 const MAX_CACHED_CONVERSATIONS = 8;
+const COMPACTION_RETRIES = [3000, 15000];
+
+async function refreshCompaction(client, id, items, result, previous, signal) {
+  const context = result.context;
+  const index = items.findLastIndex(item => item.chatModel);
+  const latest = items[index];
+  if (!context?.usedTokens || !(latest?.stepIndex >= 0) || client.target !== 'hub'
+    || !client.compactionMarker || !client.contextWindowUsage) return;
+  const request = JSON.stringify([index, latest.stepIndex, latest.executionId, latest.chatModel.usage?.messageId,
+    context.usedTokens, context.maxTokens, context.model]);
+  const prior = previous?.request === request ? previous : null;
+  const marker = await client.compactionMarker(id, latest.stepIndex, signal).catch(() => null);
+  if (signal.aborted) return;
+  let state = prior;
+  if (marker) {
+    const key = JSON.stringify([marker.index, marker.time, marker.explicit]);
+    if (prior?.key !== key) state = { request, key, attempts: 0, retryAt: 0, used: prior?.used };
+    if (state.attempts <= COMPACTION_RETRIES.length && Date.now() >= state.retryAt) {
+      const used = tokenCount(await client.contextWindowUsage(id, signal).catch(() => null));
+      let baseline = state.used ?? context.usedTokens;
+      if (marker.explicit && marker.index === latest.stepIndex && index > 0) {
+        const before = items.slice(0, index).findLast(item => item.chatModel)?.chatModel;
+        const previousTokens = tokenCount(before?.chatStartMetadata?.contextWindowMetadata?.estimatedTokensUsed);
+        if (previousTokens) baseline = Math.min(baseline, previousTokens);
+      }
+      const limit = marker.explicit ? baseline : baseline * 0.9;
+      const retry = COMPACTION_RETRIES[state.attempts];
+      state = { ...state, attempts: state.attempts + 1, retryAt: retry ? Date.now() + retry : 0 };
+      if (used > 0 && used < limit) {
+        state.used = used;
+        state.attempts = COMPACTION_RETRIES.length + 1;
+        state.retryAt = 0;
+      }
+    }
+    if (state.retryAt) result.retryAfterMs = Math.max(1200, state.retryAt - Date.now());
+  }
+  if (state?.used) {
+    context.usedTokens = state.used;
+    context.usedFraction = context.maxTokens ? state.used / context.maxTokens : null;
+    context.postCompactionEstimated = true;
+  }
+  return state;
+}
 
 class ContextMonitor {
   constructor(client, { fallback = null } = {}) {
@@ -253,13 +300,14 @@ class ContextMonitor {
         items = (await this.client.metadata(id, signal)).map(slimGeneratorItem);
       }
       const result = summarizeMetadata(items, extractModelMap(firstStatus));
+      const compaction = await refreshCompaction(this.client, id, items, result, record?.compaction, signal);
       const currentIdentity = accountScope(await this.client.call('GetUserStatus', {}, signal));
       const currentServer = await this.client.discover();
       if (generation !== this.generation || identity !== currentIdentity || server.pid !== currentServer.pid
         || server.csrf !== currentServer.csrf || server.port !== currentServer.port) throw new Error('采集作用域已改变');
       if (this.client.supportsIncrementalMetadata && this.cacheScope === scope) {
         this.cache.delete(key);
-        this.cache.set(key, { items, syncedAt: cached ? record.syncedAt : Date.now() });
+        this.cache.set(key, { items, compaction, syncedAt: cached ? record.syncedAt : Date.now() });
         while (this.cache.size > MAX_CACHED_CONVERSATIONS) {
           this.cache.delete(this.cache.keys().next().value);
         }

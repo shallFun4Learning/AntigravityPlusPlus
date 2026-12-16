@@ -10,6 +10,46 @@ const METHODS = new Set([
 ]);
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNSUPPORTED_RPC = new Set([404, 405, 501]);
+const MAX_COMPACTION_BYTES = 2 * 1024 * 1024;
+
+function usageEnvelope(conversationId) {
+  const payload = Buffer.from(JSON.stringify({
+    conversationId, initialStepsPageBounds: { startIndex: 0, endIndex: 1 },
+    trajectoryVerbosity: 1, disableRehydration: true
+  }));
+  const header = Buffer.alloc(5);
+  header.writeUInt32BE(payload.length, 1);
+  return Buffer.concat([header, payload]);
+}
+
+async function readUsageFrame(response, id) {
+  if (response.statusCode !== 200) return null;
+  const buffer = Buffer.allocUnsafe(MAX_COMPACTION_BYTES);
+  let size = 0, offset = 0;
+  for await (const chunk of response) {
+    if (size + chunk.length > buffer.length) return null;
+    size += chunk.copy(buffer, size);
+    while (size - offset >= 5) {
+      if (buffer[offset] !== 0) return null;
+      const length = buffer.readUInt32BE(offset + 1);
+      const end = offset + 5 + length;
+      if (!length || end > buffer.length) return null;
+      if (end > size) break;
+      const frame = JSON.parse(buffer.toString('utf8', offset + 5, end));
+      offset = end;
+      const update = frame?.update ?? frame;
+      const ids = [update?.conversationId, frame?.conversationId, update?.cascadeId, frame?.cascadeId];
+      if (ids.some(value => value != null && String(value).toLowerCase() !== id.toLowerCase())) return null;
+      if (/RUNNING|IN_PROGRESS/i.test(update?.status ?? frame?.status)) return null;
+      const used = (update?.contextWindowUsage ?? frame?.contextWindowUsage)?.estimatedTokensUsed;
+      if (used != null) {
+        const number = typeof used === 'string' && /^\d+$/.test(used) ? Number(used) : used;
+        return Number.isSafeInteger(number) && number > 0 ? number : null;
+      }
+    }
+  }
+  return null;
+}
 
 function hasUserIdentity(result) {
   return typeof result?.userStatus?.email === 'string' && result.userStatus.email.trim();
@@ -128,19 +168,26 @@ class LanguageService {
   }
 
   request(server, method, body, signal) {
-    if (!METHODS.has(method)) return Promise.reject(new Error('不支持的统计接口'));
+    const stream = method === 'StreamAgentStateUpdates';
+    const steps = method === 'GetCascadeTrajectorySteps';
+    if (!METHODS.has(method) && !steps && !stream) return Promise.reject(new Error('不支持的统计接口'));
     return new Promise((resolve, reject) => {
-      const data = JSON.stringify(body);
+      const data = stream ? usageEnvelope(body.conversationId) : JSON.stringify(body);
       const request = this.transport({ hostname: '127.0.0.1', port: server.port, method: 'POST',
         path: '/exa.language_server_pb.LanguageServerService/' + method, signal,
-        headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1',
+        headers: { 'Content-Type': stream ? 'application/connect+json' : 'application/json', 'Connect-Protocol-Version': '1',
           'x-codeium-csrf-token': server.csrf, 'Content-Length': Buffer.byteLength(data) }
       }, response => {
+        if (stream) {
+          readUsageFrame(response, body.conversationId).catch(() => null)
+            .finally(() => response.destroy()).then(resolve);
+          return;
+        }
         let size = 0;
         const chunks = [];
         response.on('data', chunk => {
           size += chunk.length;
-          if (size > 64 * 1024 * 1024) request.destroy(new Error('统计数据过大'));
+          if (size > (steps ? MAX_COMPACTION_BYTES : 64 * 1024 * 1024)) request.destroy(new Error('统计数据过大'));
           else chunks.push(chunk);
         });
         response.on('error', () => reject(new Error('统计连接中断')));
@@ -164,6 +211,33 @@ class LanguageService {
       request.setTimeout(8000, () => request.destroy(new Error('统计连接超时')));
       request.end(data);
     });
+  }
+
+  async compactionMarker(id, stepOffset, signal) {
+    if (!this.server || this.target !== 'hub' || !GUID.test(id) || !Number.isSafeInteger(stepOffset) || stepOffset < 0) return null;
+    const page = await this.request(this.server, 'GetCascadeTrajectorySteps', {
+      cascadeId: id, stepOffset, trajectoryVerbosity: 3
+    }, AbortSignal.any([signal, AbortSignal.timeout(1500)]));
+    const steps = page?.steps;
+    if (!Array.isArray(steps) || !steps.length || /RUNNING|IN_PROGRESS/i.test(page.status)) return null;
+    if (page.cascadeId != null && String(page.cascadeId).toLowerCase() !== id.toLowerCase()) return null;
+    if (page.numTotalSteps != null && Number(page.numTotalSteps) !== stepOffset + steps.length) return null;
+    const type = step => String(step?.type || '').replace(/^CORTEX_STEP_TYPE_/, '');
+    const last = steps.at(-1);
+    const checkpoint = type(last) === 'CHECKPOINT';
+    const explicit = ['COMPACTION', 'CONTEXT_COMPACTION'].includes(type(checkpoint ? steps.at(-2) : last));
+    if (!explicit && !checkpoint) return null;
+    if (last.metadata?.startedAt && !last.metadata.completedAt) return null;
+    const position = steps.length - (explicit && checkpoint ? 2 : 1);
+    const metadata = steps[position].metadata;
+    const time = Date.parse(metadata?.completedAt ?? metadata?.createdAt);
+    return { index: stepOffset + position, explicit, time: Number.isFinite(time) ? time : null };
+  }
+
+  async contextWindowUsage(id, signal) {
+    if (!this.server || this.target !== 'hub' || !GUID.test(id)) return null;
+    return this.request(this.server, 'StreamAgentStateUpdates', { conversationId: id },
+      AbortSignal.any([signal, AbortSignal.timeout(2000)]));
   }
 
   async metadata(id, signal, { offset = 0 } = {}) {

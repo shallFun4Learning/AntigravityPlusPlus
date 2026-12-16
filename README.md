@@ -24,7 +24,7 @@ Antigravity++ 是面向 Antigravity 桌面端与 IDE 的独立启动器。通过
 - **导入当前登录**：读取本机 Antigravity 已有的登录凭据，保存到账号库；导入过程不会退出正在运行的客户端。
 - **网页登录添加**：生成登录链接，提供“打开链接”和“复制链接”；完成 Google 授权后通过本地回调自动识别邮箱并保存账号。
 - **手工回填**：回调未自动完成时，可以粘贴登录成功后的完整链接继续保存；另有高级手动填写凭据入口。
-- **切换后自动重启**：确认切换后，自动退出对应客户端、更新登录凭据并重新启动，使新账号生效。
+- 确认切换后，启动器会**重启对应客户端并核对登录邮箱**。若核对失败，请在 Antigravity 中检查当前账号，必要时重新登录。
 - **分别记录当前账号**：桌面版与 IDE 版各自保存当前账号选择；支持刷新访问凭据和删除本地账号记录。
 - **本地加密保存**：账号索引保存在本机，访问凭据通过 AES-256-GCM 加密并使用独立本地密钥保存。
 
@@ -37,7 +37,7 @@ Antigravity++ 是面向 Antigravity 桌面端与 IDE 的独立启动器。通过
 - **额度圆环**显示在 Antigravity 输入区，优先展示当前具体模型的剩余额度；无具体模型窗口时回退到对应共享模型族额度。
 - 点击圆环查看接口提供的每周窗口、5 小时窗口、剩余比例和重置时间。
 - 正确区分真实耗尽、未知、禁用和接口不可用；小于 1% 的有效剩余额度显示为 **0%**，避免出现“额度耗尽却显示 1%”。
-- **上下文圆环**展示最近请求的上下文估算，详情提供模型、生成速度等信息。
+- **上下文圆环**展示最近请求的上下文估算，详情提供模型和生成速度。桌面版检测到压缩并读到新的用量时，会显示“压缩后估算”。点击圆环可刷新读数。
 - 监控只读取本机语言服务数据，不向第三方上传对话、账号信息或访问凭据。
 
 在工作台或“界面增强”中，“AG 内上下文”和“AG 内模型用量”可以单独开关。关闭哪一项，就停止该项采集并移除对应圆环。只开模型用量时，在新建对话的输入区也能查看额度。升级时，两个开关都会沿用原来的监控选择。
@@ -156,7 +156,7 @@ npm test
 
 - 本项目在 [EasyAntigravity Lite](https://github.com/DSDS-CMHL/EasyAntigravity) 的基础上继续开发；相关第三方代码与许可见 [THIRD-PARTY-NOTICES.md](https://github.com/shallFun4Learning/AntigravityPlusPlus/blob/main/THIRD-PARTY-NOTICES.md)。
 - 汉化词典感谢社区整理与维护，其中包括 [nicktan @ linux.do](https://linux.do/t/topic/2896116)。
-- 上下文监控相关实现参考 [Antigrative Dashboard / AG Pulse](https://github.com/YOU-SHOULD-KNOW-ME/antigrative-dashboard)，相关部分遵循 MIT 协议。
+- 上下文监控参考 [Antigrative Dashboard / AG Pulse](https://github.com/ATtacK030130/antigrative-dashboard)，部分界面汉化参考 [AGY Context Dashboard](https://github.com/wycocoyu/agy-context-dashboard/pull/339)。相关部分遵循 MIT 协议。
 - 多账号管理的功能设计与客户端凭据兼容性研究参考 [Antigravity-Manager](https://github.com/lbjlaq/Antigravity-Manager)，感谢 lbjlaq 及其贡献者；AntigravityPlusPlus 按自身架构独立适配，原项目许可证说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ## 许可证

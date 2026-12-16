@@ -41,9 +41,24 @@ function installI18n(window, document, dictionary, enabled) {
   const attributes = new Map();
   const ignored = 'script,style,pre,code,textarea,[contenteditable="true"],[data-testid*="message-content"]';
   const ignoredElement = element => element?.closest?.(ignored);
+  const counters = [
+    [/^(\d+)\/(\d+) steps\. Show plan$/, '{current}/{total} steps. Show plan'],
+    [/^(\d+)\/(\d+) steps$/, '{current}/{total} steps'],
+    [/^Turn (\d+) of (\d+)$/, 'Turn {current} of {total}'],
+    [/^Load older messages, showing (\d+) of (\d+)$/, 'Load older messages, showing {current} of {total}']
+  ];
   function lookup(key) {
     if (typeof dictionary[key] === 'string') return dictionary[key];
-    // Only match known UI counters; never substitute arbitrary message text.
+    const project = key.match(/^Project: ([^\r\n]{1,80})$/);
+    if (project && dictionary['Project: {name}']) {
+      return dictionary['Project: {name}'].replace('{name}', () => project[1]);
+    }
+    for (const [pattern, template] of counters) {
+      const match = key.match(pattern);
+      if (match && dictionary[template]) {
+        return dictionary[template].replace('{current}', match[1]).replace('{total}', match[2]);
+      }
+    }
     const count = key.match(/^(\d+) active conversations$/);
     if (count && dictionary['{count} active conversations']) {
       return dictionary['{count} active conversations'].replace('{count}', count[1]);
@@ -65,7 +80,7 @@ function installI18n(window, document, dictionary, enabled) {
     const key = raw?.trim();
     const value = key && lookup(key);
     if (!value || value === key) return;
-    const translated = raw.replace(key, value);
+    const translated = raw.replace(key, () => value);
     texts.set(node, { original: raw, translated });
     node.nodeValue = translated;
   }
@@ -77,7 +92,7 @@ function installI18n(window, document, dictionary, enabled) {
       const key = original?.trim();
       const value = key && lookup(key);
       if (!value || value === key) continue;
-      const translated = original.replace(key, value);
+      const translated = original.replace(key, () => value);
       if (!attributes.has(element)) attributes.set(element, new Map());
       attributes.get(element).set(name, { original, translated });
       element.setAttribute(name, translated);

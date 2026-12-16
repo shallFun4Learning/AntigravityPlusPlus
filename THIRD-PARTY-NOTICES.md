@@ -21,13 +21,20 @@ account features, and compatibility layers.
 
 ## Antigrative Dashboard / AG Pulse
 
-Source: https://github.com/YOU-SHOULD-KNOW-ME/antigrative-dashboard
+Source: https://github.com/ATtacK030130/antigrative-dashboard
 
 Reference commit: 899a7984edbd43cc7a366a67936e80d30c2050cd
 
 Process/socket parsing and local composer geometry checks in
 `adapters/desktop/language-service-discovery.js` and `features/context-widget.js`
 are adapted from this project. Antigravity++ does not bundle its installer, SDK or plugin runtime.
+
+The desktop context ring follows the post-compaction refresh behavior from
+[v0.9.27](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.27)
+and the checkpoint handling from
+[v0.9.29](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.29).
+The desktop menu labels and dynamic UI translations adapt
+[AGY Context Dashboard #339](https://github.com/wycocoyu/agy-context-dashboard/pull/339).
 
 Language-service discovery for Antigravity Desktop 2.34 references the daemon
 descriptor format documented by the [AGY Context Dashboard community fork](https://github.com/wycocoyu/agy-context-dashboard/releases/tag/v0.9.6).
@@ -39,6 +46,7 @@ adapted to Antigravity++'s existing current-user, IDE-lineage, and live-port che
 MIT License
 
 Copyright (c) 2026 AG Pulse contributors
+Copyright (c) 2026 Antigravity Dashboard contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -72,6 +80,11 @@ fallback credential path is documented by upstream commit
 [`c38dfce`](https://github.com/lbjlaq/Antigravity-Manager/commit/c38dfce);
 Antigravity++ implements target-scoped handling in its own credential adapter
 without copying that implementation.
+
+The Antigravity 2.40 compatibility changes described in
+[am-v0.0.16](https://github.com/lbjlaq/Antigravity-Manager/releases/tag/am-v0.0.16)
+and [am-v0.0.18](https://github.com/lbjlaq/Antigravity-Manager/releases/tag/am-v0.0.18)
+motivated an independent check of the signed-in account after restart.
 
 The upstream Antigravity-Manager project is distributed under the
 [CC BY-NC-SA 4.0 License](https://github.com/lbjlaq/Antigravity-Manager/blob/main/LICENSE).

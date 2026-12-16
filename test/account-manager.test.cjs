@@ -11,7 +11,8 @@ function fixture(t, {
   targetExists = false,
   targetRunning = false,
   credentialReader,
-  identityReader
+  identityReader,
+  verificationTimeout
 } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-manager-'));
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
@@ -21,6 +22,7 @@ function fixture(t, {
   let currentSettings = { targetApp: 'hub' };
   const session = {
     phase: 'idle',
+    host: { show: () => calls.push('show') },
     async stopOnly() {
       calls.push('stop');
       this.phase = 'idle';
@@ -45,6 +47,9 @@ function fixture(t, {
       }
     },
     session,
+    verificationDelays: [0, 0, 0],
+    verificationTimeout,
+    identityReader: identityReader ?? (async () => calls.findLast(call => call.write)?.write),
     events: { log: (...args) => calls.push(args), publish: event => calls.push(event) },
     configure: async input => {
       currentSettings = { ...currentSettings, ...input };
@@ -58,7 +63,6 @@ function fixture(t, {
     }
   };
   if (credentialReader) managerOptions.credentialReader = credentialReader;
-  if (identityReader) managerOptions.identityReader = identityReader;
   const manager = createAccountManager(managerOptions);
   return { store, manager, session, calls };
 }
@@ -103,7 +107,68 @@ test('account manager restarts an already running Antigravity even before sessio
   assert.deepEqual(calls.filter(item => item === 'desktop-stop'), ['desktop-stop']);
   assert.deepEqual(calls.filter(item => item === 'launch'), ['launch']);
   assert.deepEqual(calls.filter(item => item.accountSwitch).map(item => item.accountSwitch.stage),
-    ['checking', 'stopping', 'writing', 'launching', 'complete']);
+    ['checking', 'stopping', 'writing', 'launching', 'verifying', 'complete']);
+});
+
+test('login verification tolerates startup errors and a stale identity before matching', async t => {
+  const identities = [null, 'old@example.com', { email: ' New@EXAMPLE.com ' }];
+  const { manager } = fixture(t, { targetExists: true, identityReader: async ({ target, signal }) => {
+    assert.equal(target, 'ide');
+    assert.equal(signal.aborted, false);
+    assert.equal(manager.switchStatus.stage, 'verifying');
+    assert.equal(manager.current('ide').account, null);
+    const identity = identities.shift();
+    if (!identity) throw new Error('starting');
+    return identity;
+  } });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'fixture' });
+  const result = await manager.switch(selected.id, 'ide');
+  assert.equal(result.requiresLaunch, false);
+  assert.equal(manager.current('ide').account.id, selected.id);
+  assert.equal(identities.length, 0);
+});
+
+test('a client still reporting the old login retains its badge without rewriting a running client', async t => {
+  const { manager, store, calls } = fixture(t, { targetExists: true, identityReader: async () => 'old@example.com' });
+  const previous = manager.add({ email: 'old@example.com', accessToken: 'old' });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'new' });
+  store.setCurrent(previous.id, 'hub');
+  await assert.rejects(manager.switch(selected.id, 'hub'), /不一致.*重新登录/);
+  assert.equal(manager.current('hub').account.id, previous.id);
+  assert.equal(manager.switchStatus.state, 'failed');
+  assert.equal(manager.switchStatus.stage, 'verifying');
+  assert.equal(calls.filter(call => call.write).length, 1);
+  assert.ok(calls.includes('show'));
+});
+
+test('a timed out login check only clears the uncertain target and ignores late results', async t => {
+  const pending = Promise.withResolvers();
+  let requestSignal;
+  const { manager, store, calls } = fixture(t, {
+    targetExists: true, verificationTimeout: 20,
+    identityReader: ({ signal }) => { requestSignal = signal; return pending.promise; }
+  });
+  const previous = manager.add({ email: 'old@example.com', accessToken: 'old' });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'new' });
+  store.setCurrent(previous.id, 'hub');
+  store.setCurrent(previous.id, 'ide');
+  await assert.rejects(manager.switch(selected.id, 'hub'), /未能核实/);
+  assert.equal(requestSignal.aborted, true);
+  pending.resolve(selected.email);
+  await pending.promise;
+  assert.equal(manager.current('hub').account, null);
+  assert.equal(manager.current('ide').account.id, previous.id);
+  assert.equal(calls.filter(call => call.write).length, 1);
+});
+
+test('a replaced session cannot confirm login even with the expected email', async t => {
+  const { manager, session } = fixture(t, { targetExists: true, identityReader: async () => {
+    session.generation = 2;
+    return 'new@example.com';
+  } });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'fixture' });
+  await assert.rejects(manager.switch(selected.id, 'hub'), /未能核实/);
+  assert.equal(manager.current('hub').account, null);
 });
 
 test('account manager still relaunches when a running target has stale path metadata', async t => {
@@ -133,7 +198,7 @@ test('a pending restart preserves the current badge and prevents concurrent swit
   await manager.switch(original.id, 'hub');
   const entered = Promise.withResolvers();
   const release = Promise.withResolvers();
-  session.launch = async () => { entered.resolve(); return release.promise; };
+  session.launch = async () => { session.phase = 'running'; entered.resolve(); return release.promise; };
   const switching = manager.switch(next.id, 'hub');
   await entered.promise;
   assert.equal(manager.switchStatus.stage, 'launching');

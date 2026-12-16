@@ -24,7 +24,7 @@ It also provides local proxy configuration, reversible interface localization, a
 - **Import the current login**: read existing local Antigravity credentials into the account store without exiting the running client.
 - **Add through browser login**: generate a Google authorization link with open and copy actions. A local callback identifies the email and saves the account automatically.
 - **Complete login manually**: paste the full callback URL when automatic completion does not work. An advanced credential entry form is also available.
-- **Restart after switching**: after confirmation, stop the selected client, update its credentials, and restart it with the selected account.
+- **Account verification** checks the signed-in email after the selected client restarts. If verification fails, check the account in Antigravity and sign in again if needed.
 - **Separate current-account selections**: track the desktop client and IDE independently, refresh access credentials, and remove local account records.
 - **Encrypted local storage**: keep the account index locally and encrypt credentials with AES-256-GCM using a separate local key.
 
@@ -37,7 +37,7 @@ The first use of account management displays a risk notice that requires an expl
 - The **quota ring** appears inside the Antigravity composer. It prefers the active model's quota and falls back to a shared model-family quota when an exact model window is unavailable.
 - Click the ring to view the weekly and five-hour windows, remaining percentages, and reset times supplied by the local service.
 - Distinguishes exhausted, unknown, disabled, and unavailable states. An effective remaining quota below 1% displays as **0%**, preventing an exhausted quota from appearing as 1%.
-- The **context ring** shows the latest request's estimated context usage, with model and generation-speed details.
+- The **context ring** shows estimated usage, model and generation speed. On desktop, it shows a post-compaction estimate when the client reports reduced usage after compaction. Click the ring to refresh the reading.
 - Monitoring reads the local language service without uploading conversations, account information, or access credentials to third parties.
 
 Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) on the dashboard or the enhancements page to control each ring independently. Turning one off removes its ring and stops its data collection. The quota ring also works in a new conversation before the first message. On upgrade, both switches inherit your previous monitoring preference.
@@ -156,7 +156,7 @@ For changes involving the interface, launch flow, or quota display, include the 
 
 - This project continues development on the Lite foundation of [EasyAntigravity Lite](https://github.com/DSDS-CMHL/EasyAntigravity); see [THIRD-PARTY-NOTICES.md](https://github.com/shallFun4Learning/AntigravityPlusPlus/blob/main/THIRD-PARTY-NOTICES.md) for third-party code and license information.
 - The localization dictionary builds on community-maintained work, including [nicktan @ linux.do](https://linux.do/t/topic/2896116).
-- The context-monitoring implementation references [Antigrative Dashboard / AG Pulse](https://github.com/YOU-SHOULD-KNOW-ME/antigrative-dashboard), with the relevant material under the MIT License.
+- Context monitoring references [Antigrative Dashboard / AG Pulse](https://github.com/ATtacK030130/antigrative-dashboard). Some translations reference [AGY Context Dashboard](https://github.com/wycocoyu/agy-context-dashboard/pull/339). The relevant material is under the MIT License.
 - The multi-account design and client-credential compatibility research reference [Antigravity-Manager](https://github.com/lbjlaq/Antigravity-Manager). Thanks to lbjlaq and its contributors; AntigravityPlusPlus independently adapts the behavior to its own architecture. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for the upstream license note.
 
 ## License

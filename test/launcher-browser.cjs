@@ -137,6 +137,8 @@ async function main() {
         res.statusCode = 400;
         result = { ok: false, error: '模拟写入失败' };
       } else {
+        progress(account.id, 'verifying', 'working');
+        await new Promise(resolve => { finishSwitch = resolve; });
         status.accounts.currentByTarget[input.target] = account.id;
         progress(account.id, 'complete', 'done', { launched: true });
         result = { ok: true, launched: true, account, accounts: status.accounts };
@@ -325,7 +327,12 @@ async function main() {
     await click('accountConfirmOk');
     await waitFor("document.getElementById('switchProgress').textContent.includes('正在更新登录状态')");
     finishSwitch();
+    await waitFor("document.getElementById('switchProgress').textContent.includes('正在核对登录账号')");
+    assert.equal(await evaluate(current), 'synthetic-switch-account');
+    assert.equal(await evaluate("document.querySelector('#switchSteps [aria-current=step]').dataset.stage"), 'verifying');
+    finishSwitch();
     await waitFor(`${current} === 'synthetic-oauth-account'`);
+    await waitFor("document.getElementById('switchProgress').textContent.includes('登录账号已核实')");
     assert.ok(calls.some(call => call.route === '/api/accounts/switch' && call.input.accountId === 'synthetic-oauth-account'));
     assert.equal(await evaluate(riskVisible), false, '后续切换无需重复确认风险');
     const confirmationCount = calls.filter(call => call.input.accountRiskAcknowledged === true).length;

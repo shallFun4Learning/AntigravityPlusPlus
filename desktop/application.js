@@ -23,12 +23,12 @@ const { QuotaMonitor } = require('../features/quota-monitor');
 const { createProxyFetch } = require('../features/network');
 const { createOAuthLogin } = require('../features/oauth-login');
 
-async function readCurrentIdentity({ target, targetInfo }) {
-  const client = new LanguageService({
+async function readCurrentIdentity({ target, targetInfo, signal }, activeClient) {
+  const client = activeClient ?? new LanguageService({
     profile: targetInfo?.profile,
     target
   });
-  const result = await client.call('GetUserStatus');
+  const result = await client.call('GetUserStatus', {}, signal);
   const email = result?.userStatus?.email;
   if (typeof email !== 'string' || !email.trim()) {
     throw new Error('Antigravity 当前登录状态没有返回邮箱');
@@ -200,7 +200,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
     events,
     configure: input => app.configure(input),
     credentialReader: readCurrentCredentials,
-    identityReader: readCurrentIdentity,
+    identityReader: input => readCurrentIdentity(input, input.signal ? languageService : undefined),
     resolveOAuthClient: resolveAccountClient,
     fetchImpl: networkFetch
   });

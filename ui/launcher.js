@@ -724,7 +724,7 @@ async function switchAccount(accountId) {
     const result = await api.switchAccount({ accountId, target });
     switchProgress = { ...switchProgress, target, accountId, state: 'done', launched: result.launched };
     renderAccounts(result.accounts);
-    showNotice(result.launched ? `已切换到 ${account.email}，${targetName}已启动。` : `已切换到 ${account.email}，请配置客户端路径后启动。`);
+    showNotice(result.launched ? `${targetName}已启动，已核实登录账号为 ${account.email}。` : '已保存选择，请配置客户端路径后启动并确认登录。');
   } catch (error) {
     switchProgress = { ...switchProgress, state: 'failed', error: error.message };
     report(error);

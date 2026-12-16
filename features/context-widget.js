@@ -77,6 +77,10 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     if (card.hasAttribute('popover') && !card.matches(':popover-open')) card.showPopover();
     button.setAttribute('aria-expanded', 'true');
     positionCard(card, button);
+    if (!contextFeed.pending && now() - contextFeed.lastFetch >= 1200) {
+      contextFeed.queued = true;
+      refresh();
+    }
   }
   function showQuotaCard() {
     if (!node?.isConnected || node.hidden) return;
@@ -202,6 +206,7 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     const context = data?.context, speed = data?.speed;
     const fromTranscript = data?.source === 'transcript';
     const fromConversationDb = data?.source === 'conversation-db';
+    const estimate = context?.postCompactionEstimated ? '压缩后估算' : context?.maxTokensEstimated ? '参考' : '估算';
     const percentage = typeof context?.usedFraction === 'number' ? Math.round(context.usedFraction * 100) : null;
     const hasLocalTokens = percentage === null && fromTranscript && typeof context?.usedTokens === 'number';
     const contextValue = hasLocalTokens ? compact(context.usedTokens) : '—';
@@ -217,13 +222,13 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     const cacheSuffix = fromTranscript && typeof context?.cacheReadTokens === 'number' && context.cacheReadTokens > 0
       ? ` · 缓存 ${compact(context.cacheReadTokens)}` : '';
     button.setAttribute('aria-label', percentage !== null
-      ? `上下文${context?.maxTokensEstimated ? '参考' : '估算'} ${percentage}%${resolvedEndpoint ? '，底层模型 ' + resolvedEndpoint : ''}，点击查看详情`
+      ? `上下文${estimate} ${percentage}%${resolvedEndpoint ? '，底层模型 ' + resolvedEndpoint : ''}，点击查看详情`
       : hasLocalTokens
         ? `上下文已用 ${compact(context.usedTokens)} tokens${resolvedEndpoint ? '，底层模型 ' + resolvedEndpoint : ''}，点击查看详情`
         : '上下文估算暂不可用，点击查看详情');
     button.dataset.tone = percentage >= 90 ? 'high' : percentage >= 75 ? 'medium' : 'normal';
     button.title = percentage !== null
-      ? `Antigravity++ 上下文${context?.maxTokensEstimated ? '参考' : '估算'} ${percentage}%${resolvedEndpoint ? ' · ' + resolvedEndpoint : ''} · 点击查看详情`
+      ? `Antigravity++ 上下文${estimate} ${percentage}%${resolvedEndpoint ? ' · ' + resolvedEndpoint : ''} · 点击查看详情`
       : hasLocalTokens
         ? `Antigravity++ 上下文已用 ${compact(context.usedTokens)} tokens${resolvedEndpoint ? ' · ' + resolvedEndpoint : ''} · 点击查看详情`
         : 'Antigravity++ 上下文估算暂不可用 · 点击查看详情';
@@ -250,7 +255,9 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
       ? '数据来自本地只读对话数据库。'
       : fromTranscript
         ? '数据来自本地只读 transcript.jsonl（最近已生成步骤）。'
-        : '上下文为最近请求开始时的宿主估算。';
+        : context?.postCompactionEstimated
+          ? '上下文为压缩后估算，下一次请求会更新用量。'
+          : '上下文为最近请求开始时的宿主估算。';
     shadow.getElementById('updated').textContent = data?.state === 'live'
       ? `采集于 ${new Date(data.sampledAt).toLocaleTimeString()}；${liveNote}`
       : contextFeed.pending ? '正在读取本地统计…'
@@ -488,7 +495,8 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
       if (force) feed.queued = true;
       if (feed.pending && timestamp - feed.pending.at < 25000) continue;
       if (feed.pending) { feed.pending = null; feed.lastFetch = 0; }
-      if (feed.lastFetch && timestamp - feed.lastFetch < (feed.queued ? 1200 : REFRESH_INTERVAL_MS)) continue;
+      const interval = isContext && feed.data?.retryAfterMs ? feed.data.retryAfterMs : REFRESH_INTERVAL_MS;
+      if (feed.lastFetch && timestamp - feed.lastFetch < (feed.queued ? 1200 : interval)) continue;
       const forceQuota = feed.queued || feed.lastFetch > 0;
       if (feed.data?.sampledAt && timestamp - feed.data.sampledAt > REFRESH_INTERVAL_MS) feed.data = null;
       const requestId = String(++sequence);

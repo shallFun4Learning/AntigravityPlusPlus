@@ -1,3 +1,4 @@
+const { setTimeout: delay } = require('node:timers/promises');
 const {
   tokenNeedsRefresh,
   refreshAccessToken
@@ -14,6 +15,11 @@ function targetId(value) {
 
 function publicResult(account, extra = {}) {
   return { ...extra, account };
+}
+
+function identityEmail(identity) {
+  const email = typeof identity === 'string' ? identity : identity?.email;
+  return typeof email === 'string' ? email.trim() : '';
 }
 
 function sourceLabel(source) {
@@ -35,6 +41,8 @@ function createAccountManager({
   credentialWriter = writeCredentials,
   credentialReader = readCurrentCredentials,
   identityReader = null,
+  verificationDelays = [0, 500, 1000, 1500, 2000, 3000, 4000],
+  verificationTimeout = 15000,
   resolveOAuthClient,
   fetchImpl = globalThis.fetch
 }) {
@@ -70,6 +78,40 @@ function createAccountManager({
     const refreshed = await refreshAccessToken(account, secrets, fetchImpl, resolveOAuthClient);
     const updated = store.updateToken(accountId, refreshed);
     return { account: store.get(updated.id), secrets: store.getSecrets(updated.id) };
+  }
+
+  async function verifyLogin(target, info, account, previous) {
+    const generation = session.generation;
+    const sameSession = () => session.phase === 'running' && generation === session.generation
+      && (!session.activeTarget || session.activeTarget.id === target);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timeout = setTimeout(() => controller.abort(), verificationTimeout);
+    const expired = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once: true }));
+    let observed = '';
+    try {
+      for (const wait of verificationDelays) {
+        if (!identityReader || !sameSession() || signal.aborted) break;
+        if (wait) await delay(wait, null, { signal }).catch(() => {});
+        if (!sameSession() || signal.aborted) break;
+        try {
+          const identity = await Promise.race([identityReader({ target, targetInfo: info, signal }), expired]);
+          observed = identityEmail(identity).toLowerCase();
+        } catch {
+          observed = '';
+        }
+        if (sameSession() && !signal.aborted && observed && observed === account.email.trim().toLowerCase()) return;
+      }
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+    }
+    if (!sameSession()) observed = '';
+    if (!observed || observed !== previous?.email?.trim().toLowerCase()) store.clearCurrent(target);
+    session.host?.show?.();
+    throw new Error(observed
+      ? '客户端登录的账号与所选账号不一致，请在 Antigravity 中重新登录所选账号。'
+      : '未能核实客户端的登录账号，请在 Antigravity 中检查登录状态，必要时重新登录。');
   }
 
   async function restorePrevious(target, previous, previousSecrets, relaunch = false) {
@@ -131,9 +173,7 @@ function createAccountManager({
           targetInfo: info,
           credential
         });
-        email = typeof identity === 'string'
-          ? identity.trim()
-          : (typeof identity?.email === 'string' ? identity.email.trim() : '');
+        email = identityEmail(identity);
       }
       if (!email) {
         throw new Error('已读取到当前登录凭据，但无法确认邮箱。请先启动对应的 Antigravity，再重试。');
@@ -213,16 +253,21 @@ function createAccountManager({
           if (!launchResult.ok) {
             throw Object.assign(new Error(launchResult.error), { code: launchResult.code || 'LAUNCH_FAILED' });
           }
+          restoreOnFailure = false;
           launchResult = { ...launchResult, launched: true };
+          advance('verifying');
+          await verifyLogin(target, info, prepared.account, previous);
         }
         store.setCurrent(accountId, target);
         updateSwitch(target, accountId, 'complete', 'done', { launched: Boolean(launchResult.launched) });
-        events.log('ACCOUNT', `已切换到 ${prepared.account.email}（${target === 'ide' ? 'IDE 版' : '桌面版'}）`, 'tag-proxy');
+        events.log('ACCOUNT', launchResult.launched
+          ? `已核实登录账号 ${prepared.account.email}（${target === 'ide' ? 'IDE 版' : '桌面版'}）`
+          : '已保存账号选择，待启动客户端后确认登录状态', 'tag-proxy');
         return publicResult(prepared.account, {
           ok: true,
           target,
           launched: Boolean(launchResult.launched),
-          requiresLaunch: !info.exists
+          requiresLaunch: !launchResult.launched
         });
       } catch (error) {
         const failedAt = switchStatus.stage;
