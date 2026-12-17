@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { installContextWidget } = require('../features/context-widget');
+const { parseQuotaSummary, parseLegacyStatus } = require('../features/quota-monitor');
 const { rendererSource, disposeSource } = require('../adapters/desktop/renderer');
 const vm = require('node:vm');
 const id = '11111111-1111-1111-1111-111111111111';
@@ -93,7 +94,7 @@ const result = (conversationId = id) => ({ conversationId, state: 'live', sample
   speed: { tokensPerSecond: 50, ttftSeconds: .5, basis: 'response', shortSample: false, model: 'Model <not html>', endpointModel: 'gemini-3.8-flash-k' } });
 const quotaResult = (groups, conversationId = id) => ({
   ...result(conversationId),
-  quota: { state: 'live', source: 'summary', groups }
+  quota: parseQuotaSummary({ groups }) || { state: 'unavailable', groups: [] }
 });
 const allText = node => [
   typeof node?.textContent === 'string' ? node.textContent : '',
@@ -229,12 +230,12 @@ test('turning context off during a pending read preserves an open quota card and
   f.install({ context: true, quota: true }, 'session');
   const slowContext = f.sent.find(event => event.type === 'context-metrics');
   const quota = f.shadow.getElementById('quota-trigger');
-  f.receiveQuota(quotaResult([{ id: 'gemini', displayName: 'Gemini 4 Argon', buckets: [{ remainingFraction: .25 }] }], null));
+  f.receiveQuota(quotaResult([{ id: 'gemini', displayName: 'Gemini 4 Argon', buckets: [{ window: '5h', remainingFraction: .25 }] }], null));
   quota.events.click();
   f.install({ context: false, quota: true }, 'session');
   assert.equal(f.shadow.getElementById('quota-trigger'), quota);
   assert.equal(f.shadow.getElementById('quota-details').open, true);
-  assert.equal(f.shadow.getElementById('quota-value').textContent, '25');
+  assert.equal(f.shadow.getElementById('quota-5h-fill').attrs['stroke-dashoffset'], '75');
   f.win.__easyagContext.receive(slowContext.requestId, result());
   assert.equal(f.shadow.getElementById('trigger'), undefined);
   assert.equal(f.sent.filter(event => event.type === 'quota-metrics').length, 1);
@@ -316,6 +317,52 @@ test('endpoint model does not leak across a model switch when new endpoint is pe
   f.win.__easyagContext.dispose();
 });
 
+test('upper 5h and lower weekly arcs update independently, in either bucket order', () => {
+  const widget = fixture({ quota: true });
+  widget.install();
+  const send = buckets => widget.receiveQuota(quotaResult([{ displayName: 'Gemini 4 Argon', buckets }]));
+  const short = { window: '5h', remainingFraction: .82 };
+  const week = { window: 'weekly', remainingFraction: .34 };
+  send([week, short]);
+  const button = widget.shadow.getElementById('quota-trigger');
+  const upper = widget.shadow.getElementById('quota-5h-fill');
+  const lower = widget.shadow.getElementById('quota-weekly-fill');
+  assert.equal(button.dataset.mode, 'split');
+  assert.equal(upper.attrs['stroke-dashoffset'], '18');
+  assert.equal(lower.attrs['stroke-dashoffset'], '66');
+  assert.match(button.title, /5 小时额度剩余 82%.*周额度剩余 34%/);
+  const percentage = widget.shadow.getElementById('quota-value');
+  assert.equal(percentage.textContent, '34');
+  widget.advance(60000); widget.tick();
+  send([{ ...short, remainingFraction: 1 }, { ...week, disabled: true }]);
+  assert.equal(upper.attrs['stroke-dashoffset'], '0');
+  assert.equal(lower.parentElement.attrs['data-state'], 'disabled');
+  assert.equal(percentage.textContent, '100');
+  assert.match(button.attrs['aria-label'], /100%.*周额度已停用/);
+  widget.advance(60000); widget.tick();
+  send([{ ...short, remainingFraction: 0 }, week, { window: 'daily', remainingFraction: .01 }]);
+  assert.equal(upper.parentElement.attrs['data-state'], 'empty');
+  assert.equal(percentage.textContent, '0');
+  assert.equal(lower.attrs['stroke-dashoffset'], '66');
+  assert.match(button.title, /5 小时额度剩余 0%.*周额度剩余 34%/);
+  widget.win.__easyagContext.dispose();
+});
+
+test('legacy model-level quota remains a single ring with no invented periods', () => {
+  const widget = fixture({ quota: true });
+  widget.install();
+  widget.receiveQuota({ quota: parseLegacyStatus({ userStatus: { cascadeModelConfigData: {
+    clientModelConfigs: [{ label: 'Gemini 4 Argon', quotaInfo: { remainingFraction: .46 } }]
+  } } }) });
+  const button = widget.shadow.getElementById('quota-trigger');
+  assert.equal(button.dataset.mode, 'legacy');
+  assert.equal(widget.shadow.getElementById('quota-value').textContent, '46');
+  assert.equal(widget.shadow.getElementById('quota-legacy-fill').attrs['stroke-dashoffset'], '54');
+  assert.match(button.title, /模型总额度剩余 46%/);
+  assert.doesNotMatch(button.title, /5 小时|周额度/);
+  widget.win.__easyagContext.dispose();
+});
+
 test('model usage ring selects the exact model and shows official-style quota windows', () => {
   const f = fixture(); f.install();
   const groups = [
@@ -343,8 +390,10 @@ test('model usage ring selects the exact model and shows official-style quota wi
   const quotaBody = f.shadow.getElementById('quota-body');
   assert.equal(quotaButton.dataset.state, 'live');
   assert.match(quotaButton.attrs['aria-label'], /67%/);
+  assert.equal(f.shadow.getElementById('quota-weekly-fill').attrs['stroke-dashoffset'], '33');
   assert.equal(f.shadow.getElementById('quota-value').textContent, '67');
-  assert.ok(Math.abs(Number(f.shadow.getElementById('quota-fill').style.strokeDashoffset) - 62.832 * .33) < 0.001);
+  assert.equal(f.shadow.getElementById('quota-5h').attrs['data-state'], 'unknown');
+  assert.match(quotaButton.title, /5 小时额度暂不可用.*周额度剩余 67%/);
   assert.match(f.shadow.getElementById('quota-trigger').attrs.class, /quota-indicator/);
   assert.match(allText(quotaBody), /Gemini 4 Argon/);
   assert.match(allText(quotaBody), /Weekly limit/);
@@ -359,6 +408,19 @@ test('model usage ring selects the exact model and shows official-style quota wi
   f.doc.events.pointerdown({ composedPath: () => [] });
   assert.equal(quotaCard.hidden, true);
   f.win.__easyagContext.dispose();
+});
+
+test('a model change cannot inherit the quota of a different model in the same family', () => {
+  const widget = fixture({ quota: true });
+  widget.install();
+  widget.receiveQuota(quotaResult([{ displayName: 'Gemini 4 Argon', buckets: [{ window: '5h', remainingFraction: .6 }] }]));
+  const button = widget.shadow.getElementById('quota-trigger');
+  assert.match(button.title, /60%/);
+  widget.setModel('Gemini 2.5 Pro');
+  widget.tick();
+  assert.equal(button.dataset.state, 'unknown');
+  assert.doesNotMatch(button.title, /60%/);
+  widget.win.__easyagContext.dispose();
 });
 
 test('model usage ring falls back to a shared family quota and keeps unknown distinct from zero', () => {
@@ -379,8 +441,9 @@ test('model usage ring falls back to a shared family quota and keeps unknown dis
   f.receiveQuota(unknown);
   assert.equal(quotaButton.dataset.state, 'unknown');
   assert.match(quotaButton.attrs['aria-label'], /不可用/);
+  assert.equal(f.shadow.getElementById('quota-weekly').attrs['data-state'], 'unknown');
   assert.equal(f.shadow.getElementById('quota-value').textContent, '—');
-  assert.equal(f.shadow.getElementById('quota-fill').style.strokeDashoffset, '62.832');
+  assert.equal(f.shadow.getElementById('quota-weekly-fill').attrs['stroke-dashoffset'], '100');
   f.win.location.pathname = '/c/' + id; f.advance(60000); f.tick();
   const zero = quotaResult([{
     id: 'gemini-zero', displayName: 'Gemini 2.5 Pro', family: 'gemini',
@@ -388,7 +451,7 @@ test('model usage ring falls back to a shared family quota and keeps unknown dis
   }]);
   f.receiveQuota(zero);
   assert.equal(quotaButton.dataset.state, 'live');
-  assert.equal(f.shadow.getElementById('quota-value').textContent, '0');
+  assert.equal(f.shadow.getElementById('quota-weekly').attrs['data-state'], 'empty');
   assert.match(quotaButton.attrs['aria-label'], /0%/);
   f.win.__easyagContext.dispose();
 });
@@ -403,9 +466,10 @@ test('model usage ring shows a sub-percent exhausted quota as zero', () => {
     buckets: [{ id: 'weekly', displayName: 'Weekly limit', remainingFraction: .005 }]
   }]));
   const quotaButton = f.shadow.getElementById('quota-trigger');
+  assert.equal(f.shadow.getElementById('quota-weekly').attrs['data-state'], 'empty');
   assert.equal(f.shadow.getElementById('quota-value').textContent, '0');
   assert.match(quotaButton.attrs['aria-label'], /0%/);
-  assert.equal(f.shadow.getElementById('quota-fill').style.strokeDashoffset, '62.832');
+  assert.equal(f.shadow.getElementById('quota-weekly-fill').attrs['stroke-dashoffset'], '100');
   assert.match(allText(f.shadow.getElementById('quota-body')), /0% 剩余/);
   f.win.__easyagContext.dispose();
 });

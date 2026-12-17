@@ -27,7 +27,7 @@ async function main() {
     button{white-space:nowrap;background:#333;color:#eee;border:1px solid #555;padding:5px}#send{margin-left:auto}
   </style></head><body><div class="antigravity-agent-side-panel"><div class="composer" id="${ide ? 'antigravity.agentSidePanelInputBox' : 'composer'}"><div contenteditable="true" role="textbox">Synthetic host; no real conversation.</div>
   <div id="actions"><button data-testid="model-selector-trigger">Gemini 4 Argon</button><button id="send">Send</button></div></div></div>
-  <script>window.calls=[];window.sample=(event)=>({conversationId:event.conversationId??null,state:event.conversationId?'live':'unavailable',sampledAt:Date.now(),context:event.conversationId?{usedTokens:110000,maxTokens:256000,usedFraction:110000/256000,model:'Gemini 4 Argon',endpointModel:'gemini-3.8-flash-k'}:null,speed:event.conversationId?{tokensPerSecond:52,ttftSeconds:0.7,basis:'response',model:'Gemini 4 Argon',endpointModel:'gemini-3.8-flash-k'}:null,quota:{state:'live',source:'summary',groups:[{id:'gemini-argon',displayName:'Gemini 4 Argon',family:'gemini',modelKeys:['Gemini 4 Argon'],buckets:[{id:'weekly',displayName:'Weekly limit',remainingFraction:0.67,resetAt:'2030-01-02T00:00:00Z'}]}]}});
+  <script>window.calls=[];window.sample=(event)=>({conversationId:event.conversationId??null,state:event.conversationId?'live':'unavailable',sampledAt:Date.now(),context:event.conversationId?{usedTokens:110000,maxTokens:256000,usedFraction:110000/256000,model:'Gemini 4 Argon',endpointModel:'gemini-3.8-flash-k'}:null,speed:event.conversationId?{tokensPerSecond:52,ttftSeconds:0.7,basis:'response',model:'Gemini 4 Argon',endpointModel:'gemini-3.8-flash-k'}:null,quota:{state:'live',source:'summary',groups:[{id:'gemini-argon',displayName:'Gemini 4 Argon',family:'gemini',modelKeys:['Gemini 4 Argon'],buckets:[{id:'session',window:'5h',displayName:'5-hour limit',remainingFraction:0.82},{id:'weekly',window:'weekly',displayName:'Weekly limit',remainingFraction:0.67,resetAt:'2030-01-02T00:00:00Z'}]}]}});
   window.ideOwner={props:{cascadeId:'${id}'}};
   if (${ide}) document.querySelector('.antigravity-agent-side-panel').__k={__k:[{__e:document.getElementById('antigravity.agentSidePanelInputBox'),__:ideOwner}]};
   window.setRings = options => (${installContextWidget.toString()})(window,document,options,event=>{calls.push(event);queueMicrotask(()=>window.__easyagContext?.receive(event.requestId,sample(event)));},${ide ? `(win,doc)=>(${currentConversationId.toString()})(win,doc,'ide')` : 'undefined'},'fixture-binding');setRings({context:true,quota:true});</script></body></html>`;
@@ -53,6 +53,23 @@ async function main() {
     };
     await socket.command('Emulation.setDeviceMetricsOverride', { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
     const fixtureFile = path.join(profile, 'workbench.html');
+    const widget = "document.getElementById('easyag-context-monitor').shadowRoot";
+    const checkQuota = async () => {
+      const meter = widget + ".getElementById('quota-trigger')";
+      assert.match(await evaluate(meter + ".getAttribute('aria-label')"), /5 小时额度剩余 82%.*周额度剩余 67%/);
+      assert.equal(await evaluate(widget + ".getElementById('quota-value').textContent"), '67');
+      assert.equal(await evaluate(`getComputedStyle(${meter}).color`), 'rgb(22, 163, 74)');
+      assert.equal(await evaluate(`getComputedStyle(${widget}.getElementById('quota-value')).fill`), 'rgb(22, 163, 74)');
+      assert.equal(await evaluate(`getComputedStyle(${meter}.querySelector('.legacy-arc')).display`), 'none');
+      for (const [kind, offset, upper] of [['5h', 18, true], ['weekly', 33, false]]) {
+        const arc = widget + `.getElementById('quota-${kind}-fill')`;
+        assert.equal(await evaluate(arc + ".getAttribute('stroke-dashoffset')"), String(offset));
+        assert.equal(await evaluate(arc + '.pathLength.baseVal'), 100);
+        assert.equal(await evaluate(`getComputedStyle(${arc}).stroke`), 'rgb(22, 163, 74)');
+        assert.equal(await evaluate(`${arc}.getPointAtLength(${arc}.getTotalLength() / 2).y < 12`), upper);
+        assert.notEqual(await evaluate(`getComputedStyle(${arc}).display`), 'none');
+      }
+    };
     if (ide) fs.writeFileSync(fixtureFile, html);
     if (!ide) {
       await socket.command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/` });
@@ -63,7 +80,7 @@ async function main() {
       assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('context-value').textContent"), '—');
       assert.equal(await evaluate('calls.length'), 1, 'A new conversation requests quota statistics without a conversation ID');
       assert.equal(await evaluate('calls[0].type'), 'quota-metrics');
-      assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-value').textContent"), '67');
+      await checkQuota();
     }
     await socket.command('Page.navigate', { url: ide ? pathToFileURL(fixtureFile).href : `http://127.0.0.1:${server.address().port}/c/${id}` });
     for (let attempt = 0; attempt < 50; attempt++) {
@@ -71,9 +88,7 @@ async function main() {
       await sleep(100);
     }
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('context-value').textContent"), '43');
-    assert.match(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-trigger').getAttribute('aria-label')"), /67%/);
-    assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-value').textContent"), '67');
-    assert.equal(await evaluate("getComputedStyle(document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-trigger')).color"), 'rgb(22, 163, 74)');
+    await checkQuota();
     if (ide) assert.equal(await evaluate("(()=>{try{document.createElement('div').innerHTML='';return false}catch(error){return error instanceof TypeError}})()"), true, 'Fixture must enforce Trusted Types');
     assert.doesNotMatch(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('strip').textContent"), /上下文|风险/);
     const layout = await evaluate("(()=>{const n=document.getElementById('easyag-context-monitor');n.style.display='flex';const b=n.shadowRoot.getElementById('trigger');return {hidden:n.hidden,node:n.getBoundingClientRect().toJSON(),button:b.getBoundingClientRect().toJSON(),scroll:b.scrollWidth,controls:[...document.querySelectorAll('#actions button')].map(c=>({rect:c.getBoundingClientRect().toJSON(),scroll:c.scrollWidth,width:c.clientWidth}))};})()");
@@ -92,6 +107,26 @@ async function main() {
     await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('close').click();document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-trigger').click()");
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-details').matches(':popover-open')"), true);
     assert.match(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-body').textContent"), /Weekly limit/);
+    assert.match(await evaluate(widget + ".getElementById('quota-body').textContent"), /5-hour limit/);
+    if (!ide) {
+      await evaluate(`document.body.dataset.testid='aux-pane-split';
+        document.querySelector('.antigravity-agent-side-panel').style.cssText='width:380px;height:440px;margin-left:60px'`);
+      await sleep(350);
+      for (const [trigger, card, width] of [['quota-trigger', 'quota-details', 380], ['trigger', 'details', 300]]) {
+        await evaluate(`document.querySelector('.antigravity-agent-side-panel').style.width='${width}px'`);
+        await sleep(350);
+        if (await evaluate(`${widget}.getElementById('${card}').hidden`)) await evaluate(`${widget}.getElementById('${trigger}').click()`);
+        const bounds = await evaluate(`(() => {
+          const pane = document.querySelector('.antigravity-agent-side-panel').getBoundingClientRect();
+          const box = ${widget}.getElementById('${card}').getBoundingClientRect();
+          return [box.width, box.left - pane.left, pane.right - box.right, box.top - pane.top, pane.bottom - box.bottom];
+        })()`);
+        assert.ok(bounds[0] > 200 && bounds.slice(1).every(gap => gap >= 7), JSON.stringify(bounds));
+      }
+      await evaluate(`${widget}.getElementById('close').click(); delete document.body.dataset.testid;
+        document.querySelector('.antigravity-agent-side-panel').removeAttribute('style')`);
+      await sleep(350);
+    }
     await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-close').click()");
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('details').hidden"), true);
     await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('trigger').click();document.getElementById('send').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,composed:true}))");
@@ -114,7 +149,7 @@ async function main() {
     assert.equal(await evaluate('calls.at(-1).conversationId'), otherId);
     await evaluate('setRings({quota:true,context:false})');
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('trigger')"), null);
-    assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-value').textContent"), '67');
+    await checkQuota();
     await evaluate('setRings({context:true,quota:false})');
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-trigger')"), null);
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('context-value').textContent"), '43');

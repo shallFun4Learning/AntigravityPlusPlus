@@ -33,6 +33,9 @@ The desktop context ring follows the post-compaction refresh behavior from
 [v0.9.27](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.27)
 and the checkpoint handling from
 [v0.9.29](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.29).
+Both ring detail cards follow the conversation pane bounds described in
+[v0.9.30](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.30)
+when the desktop browser side panel is open.
 The desktop menu labels and dynamic UI translations adapt
 [AGY Context Dashboard #339](https://github.com/wycocoyu/agy-context-dashboard/pull/339).
 

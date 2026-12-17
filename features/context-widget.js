@@ -64,11 +64,19 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
   }
   function positionCard(target, trigger) {
     if (!target || target.hidden || !trigger || !node?.isConnected) return;
-    const r = trigger.getBoundingClientRect(), width = Math.min(304, win.innerWidth - 16);
-    target.style.width = Math.max(0, width) + 'px';
-    target.style.left = Math.max(8, Math.min(r.left, win.innerWidth - width - 8)) + 'px';
+    const split = node.closest('[data-testid="aux-pane-split"]');
+    const pane = split && Array.from(split.children).find(child => child.contains(node));
+    const bounds = pane?.getBoundingClientRect();
+    const left = Math.max(0, bounds?.left ?? 0) + 8;
+    const right = Math.min(win.innerWidth, bounds?.right ?? win.innerWidth) - 8;
+    const top = Math.max(0, bounds?.top ?? 0) + 8;
+    const bottom = Math.min(win.innerHeight, bounds?.bottom ?? win.innerHeight) - 8;
+    const r = trigger.getBoundingClientRect(), width = Math.max(0, Math.min(304, right - left));
+    target.style.width = width + 'px';
+    target.style.maxHeight = Math.max(0, bottom - top) + 'px';
+    target.style.left = Math.max(left, Math.min(r.left, right - width)) + 'px';
     const height = target.getBoundingClientRect().height;
-    target.style.top = Math.max(8, Math.min(r.top - height - 8, win.innerHeight - height - 8)) + 'px';
+    target.style.top = Math.max(top, Math.min(r.top - height - 8, bottom - height)) + 'px';
   }
   function showCard() {
     if (!node?.isConnected || node.hidden) return;
@@ -92,7 +100,7 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
   }
   const compact = value => value >= 1000 ? (value / 1000).toFixed(1).replace(/\.0$/, '') + 'K' : String(value);
   const make = (tag, attrs, ...children) => {
-    const element = ['svg', 'circle', 'text'].includes(tag)
+    const element = ['svg', 'circle', 'text', 'path', 'g'].includes(tag)
       ? doc.createElementNS('http://www.w3.org/2000/svg', tag) : doc.createElement(tag);
     for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
     for (const child of children) {
@@ -122,8 +130,8 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
   };
   const isAggregateGroup = group => {
     const name = normalizeModel(group?.displayName);
-    return name === 'geminimodels' || name === 'claudegptmodels' || name === 'claudeandgptmodels'
-      || name === 'thirdpartymodels';
+    return ['gemini', 'geminimodels', 'claudegpt', 'claudegptmodels', 'claudeandgpt', 'claudeandgptmodels',
+      'thirdparty', 'thirdpartymodels', '3p'].includes(name);
   };
   function quotaSelection() {
     const groups = quotaFeed.data?.quota?.groups || [];
@@ -136,16 +144,22 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
       return candidate && (candidate === key || candidate.includes(key) || key.includes(candidate) && candidate.length >= 6);
     })) : [];
     const family = modelFamily(model);
-    const familyGroups = family ? groups.filter(group => group.family === family) : [];
-    const aggregate = familyGroups.filter(isAggregateGroup);
+    const aggregate = family ? groups.filter(group => group.family === family && isAggregateGroup(group)) : [];
     const specificExact = exact.filter(group => !isAggregateGroup(group));
-    const selected = specificExact.length ? specificExact : exact.length ? exact : aggregate.length ? aggregate : familyGroups;
-    const usable = selected.flatMap(group => group.buckets || [])
-      .filter(bucket => !bucket.disabled && clampFraction(bucket.remainingFraction) !== null);
-    const remainingFraction = usable.length
-      ? Math.min(...usable.map(bucket => clampFraction(bucket.remainingFraction)))
-      : null;
-    return { groups, selected, model, remainingFraction };
+    const selected = specificExact.length ? specificExact : exact.length ? exact : aggregate;
+    const buckets = selected.flatMap(group => group.buckets || []);
+    function reading(kind) {
+      const matching = buckets.filter(bucket => bucket.window === kind);
+      const usable = matching.filter(bucket => !bucket.disabled && clampFraction(bucket.remainingFraction) !== null);
+      if (!usable.length) {
+        return { state: matching.length && matching.every(bucket => bucket.disabled) ? 'disabled' : 'unknown' };
+      }
+      const fraction = Math.min(...usable.map(bucket => clampFraction(bucket.remainingFraction)));
+      const percent = quotaPercentage(fraction);
+      return { state: percent === 0 ? 'empty' : 'live', percent, fraction: percent === 0 ? 0 : fraction };
+    }
+    const legacy = quotaFeed.data?.quota?.source === 'legacy-status' ? reading(null) : null;
+    return { groups, selected, short: reading('5h'), weekly: reading('weekly'), legacy };
   }
   function resetText(bucket) {
     if (bucket?.resetDescription) return bucket.resetDescription;
@@ -187,9 +201,9 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
       const heading = make('h4', { class: selectedIds.has(group.id) ? 'quota-group selected' : 'quota-group' }, group.displayName);
       body.appendChild(heading);
       for (const bucket of group.buckets || []) {
-        const fraction = clampFraction(bucket.remainingFraction);
-        const percentValue = bucket.disabled ? null : quotaPercentage(fraction);
-        const percent = percentValue === null ? '—' : `${percentValue}% 剩余`;
+        const fraction = bucket.disabled ? null : clampFraction(bucket.remainingFraction);
+        const percentValue = quotaPercentage(fraction);
+        const percent = bucket.disabled ? '已停用' : percentValue === null ? '—' : `${percentValue}% 剩余`;
         const reset = resetText(bucket);
         const left = make('div', { class: 'quota-window-left' },
           make('div', { class: 'quota-window-name' }, bucket.displayName),
@@ -265,24 +279,28 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
           : '当前统计不可用，将自动重试；不影响其他增强功能。';
     positionCard(card, button);
   }
+  function renderArc(kind, label, reading) {
+    const arc = shadow.getElementById('quota-' + kind);
+    arc.setAttribute('data-state', reading.state);
+    const fill = shadow.getElementById('quota-' + kind + '-fill');
+    fill.setAttribute('stroke-dashoffset', String(100 - (reading.fraction ?? 0) * 100));
+    if (reading.state === 'disabled') return label + '已停用';
+    if (reading.state === 'unknown') return label + '暂不可用';
+    return `${label}剩余 ${reading.percent}%`;
+  }
   function renderQuota() {
     if (!quotaButton) return;
     const quota = quotaSelection();
-    const quotaPercent = quotaPercentage(quota.remainingFraction);
-    const quotaValue = shadow.getElementById('quota-value');
-    if (quotaValue) quotaValue.textContent = quotaPercent === null
-      ? '—'
-      : String(Math.min(999, quotaPercent)) + (quotaPercent > 999 ? '+' : '');
-    quotaButton.setAttribute('aria-label', quotaPercent === null
-      ? '模型用量暂不可用，点击查看详情'
-      : `当前模型剩余用量 ${quotaPercent}%，点击查看详情`);
-    quotaButton.dataset.state = quotaPercent === null ? 'unknown' : 'live';
-    quotaButton.title = quotaPercent === null
-      ? 'Antigravity++ 模型用量暂不可用 · 点击查看详情'
-      : `Antigravity++ 当前模型剩余用量 ${quotaPercent}% · 点击查看详情`;
-    const quotaFill = shadow.getElementById('quota-fill');
-    const quotaFillFraction = quotaPercent === 0 ? 0 : quota.remainingFraction;
-    if (quotaFill) quotaFill.style.strokeDashoffset = String(62.832 * (1 - (quotaFillFraction ?? 0)));
+    quotaButton.dataset.mode = quota.legacy ? 'legacy' : 'split';
+    const readings = quota.legacy ? [quota.legacy] : [quota.short, quota.weekly];
+    const percentages = readings.map(reading => reading.percent).filter(Number.isFinite);
+    quotaButton.dataset.state = percentages.length ? 'live' : 'unknown';
+    shadow.getElementById('quota-value').textContent = percentages.length ? String(Math.min(...percentages)) : '—';
+    const label = quota.legacy
+      ? renderArc('legacy', '模型总额度', quota.legacy)
+      : [renderArc('5h', '5 小时额度', quota.short), renderArc('weekly', '周额度', quota.weekly)].join('，');
+    quotaButton.setAttribute('aria-label', label + '，点击查看详情');
+    quotaButton.title = label + ' · 点击查看详情';
     renderQuotaDetails(quota);
     positionCard(quotaCard, quotaButton);
   }
@@ -294,7 +312,12 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     shadow.appendChild(make("style", {}, `
       :host{font:11px system-ui,sans-serif;color:inherit}.strip{display:flex;align-items:center;gap:3px;min-width:0}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:5px;background:transparent;padding:3px;white-space:nowrap}
       .indicator{display:flex;align-items:center;justify-content:center;gap:3px;height:28px;box-sizing:border-box;min-width:28px;font-variant-numeric:tabular-nums}.indicator svg{width:24px;height:24px;flex:none}.ring-track{opacity:.17}.ring-fill{transform:rotate(-90deg);transform-origin:12px 12px}.ring-number{font:700 7px system-ui,sans-serif;fill:currentColor}.indicator[data-tone=normal]{color:inherit}.indicator[data-tone=low]{color:#6faec7}
-      .quota-indicator{color:#16a34a;min-width:28px}.quota-indicator[data-state=unknown]{opacity:.45}.quota-indicator svg{width:24px;height:24px}.quota-track,.quota-fill{transform:rotate(-90deg);transform-origin:12px 12px}.quota-track{opacity:.18}.quota-number{font:700 7px system-ui,sans-serif;fill:currentColor}
+      .quota-indicator{color:#16a34a}.quota-indicator[data-state=unknown]{opacity:.55}
+      .quota-indicator[data-mode=legacy] .split-arc,.quota-indicator[data-mode=split] .legacy-arc{display:none}
+      .arc-track,.quota-track{opacity:.18}
+      .quota-indicator g:not([data-state=live]) .arc-fill{display:none}
+      .quota-indicator g:is([data-state=unknown],[data-state=disabled]) .arc-track{stroke-dasharray:.01 3.2;opacity:.3}
+      .quota-track,.quota-fill{transform:rotate(-90deg);transform-origin:12px 12px}
       button:hover,button:focus-visible{background:color-mix(in srgb,currentColor 10%,transparent)}button:focus-visible{outline:1px solid currentColor}button[data-tone=medium]{color:#c69026}button[data-tone=high]{color:#e16e65}
       .card{box-sizing:border-box;position:fixed;inset:auto;margin:0;z-index:2147483000;max-height:calc(100vh - 16px);overflow:auto;padding:14px;border-radius:10px;border:1px solid var(--vscode-widget-border,#7776);background:var(--vscode-editorWidget-background,Canvas);color:var(--vscode-editor-foreground,CanvasText);box-shadow:0 8px 24px #0003;font:12px system-ui,sans-serif}
       [hidden]{display:none!important}.head{display:flex;justify-content:space-between;align-items:center}.head button{font-size:16px}dl{margin:10px 0}dl div{display:flex;gap:12px;justify-content:space-between;margin:8px 0}dt{opacity:.7}dd{margin:0;max-width:65%;text-align:right;overflow-wrap:anywhere}.note{font-size:11px;line-height:1.6;opacity:.7;margin:8px 0 0}
@@ -305,15 +328,33 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     for (const type of ['pointerdown', 'mousedown', 'click']) node.addEventListener(type, event => event.stopPropagation());
     syncControls();
   }
-  function makeIndicator(id, className, prefix, details, label) {
+  function makeIndicator(id, className, details, label, icon) {
     return make('button', { id, class: className, type: 'button', 'aria-expanded': 'false', 'aria-controls': details, 'aria-label': label },
-      make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
+      icon);
+  }
+  function contextIcon() {
+    return make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' },
         make('circle', { class: 'ring-track', cx: '12', cy: '12', r: '10', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' }),
-        make('circle', { id: prefix + '-fill', class: 'ring-fill', cx: '12', cy: '12', r: '10', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-dasharray': '62.832', 'stroke-dashoffset': '62.832' }),
-        make('text', { id: prefix + '-value', class: 'ring-number', x: '12', y: '12', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, '—')));
+        make('circle', { id: 'context-fill', class: 'ring-fill', cx: '12', cy: '12', r: '10', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-dasharray': '62.832', 'stroke-dashoffset': '62.832' }),
+        make('text', { id: 'context-value', class: 'ring-number', x: '12', y: '12', 'text-anchor': 'middle', 'dominant-baseline': 'central' }, '—'));
+  }
+  function quotaIcon() {
+    function arc(kind, shape) {
+      return make('g', { id: 'quota-' + kind, class: kind === 'legacy' ? 'legacy-arc' : 'split-arc' },
+        make('path', { class: 'arc-track', d: shape }),
+        make('path', { id: 'quota-' + kind + '-fill', class: 'arc-fill', d: shape,
+          pathLength: '100', 'stroke-dasharray': '100', 'stroke-dashoffset': '100' }));
+    }
+    return make('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor',
+      'stroke-width': '2', 'stroke-linecap': 'round' },
+      arc('5h', 'M4.34 5.57 A10 10 0 0 1 19.66 5.57'),
+      arc('weekly', 'M21.85 10.26 A10 10 0 1 1 2.15 10.26'),
+      arc('legacy', 'M12 2 A10 10 0 1 1 12 22 A10 10 0 1 1 12 2'),
+      make('text', { id: 'quota-value', class: 'ring-number', x: '12', y: '12', 'text-anchor': 'middle',
+        'dominant-baseline': 'central', stroke: 'none' }, '—'));
   }
   function createContextControls(strip) {
-    button = makeIndicator('trigger', 'indicator', 'context', 'details', '上下文估算');
+    button = makeIndicator('trigger', 'indicator', 'details', '上下文估算', contextIcon());
     strip.insertBefore(button, strip.firstChild);
     card = shadow.appendChild(make("section", {"id": "details", "class": "card", "role": "region", "aria-label": "Antigravity++ 上下文详情", "hidden": ""},
       make("div", {"class": "head"},
@@ -350,7 +391,7 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     renderContext();
   }
   function createQuotaControls(strip) {
-    quotaButton = makeIndicator('quota-trigger', 'indicator quota-indicator', 'quota', 'quota-details', '模型用量');
+    quotaButton = makeIndicator('quota-trigger', 'indicator quota-indicator', 'quota-details', '模型用量', quotaIcon());
     strip.appendChild(quotaButton);
     quotaCard = shadow.appendChild(make("section", {"id": "quota-details", "class": "card", "role": "region", "aria-label": "Antigravity++ 模型用量", "hidden": ""},
       make("div", {"class": "head"},

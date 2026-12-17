@@ -1,5 +1,5 @@
-const SESSION_WINDOW = /(?:\b5\s*[- ]?(?:h|hours?)\b|\bfive\s*[- ]?hours?\b|\bsession\b|\b300\b)/i;
-const WEEKLY_WINDOW = /(?:\bweekly\b|\bweek\b|\b7\s*d\b|\b10080\b)/i;
+const SESSION_WINDOW = /(?:\b5\s*[- ]?(?:h|hours?)\b|\bfive\s*[- ]?hours?\b|\bsession\b|\b300\b|\b5\s*小时)/i;
+const WEEKLY_WINDOW = /(?:\bweekly\b|\bweek\b|\b7\s*[- ]?d(?:ays?)?\b|\b10080\b|每周|周限额|周额度|\b7\s*天)/i;
 
 function text(value) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
@@ -29,10 +29,12 @@ function resetAt(value) {
 }
 
 function windowKind(bucket) {
-  const value = [bucket?.bucketId, bucket?.id, bucket?.displayName, bucket?.name, bucket?.window]
-    .map(text).filter(Boolean).join(' ');
-  if (SESSION_WINDOW.test(value)) return '5h';
-  if (WEEKLY_WINDOW.test(value)) return 'weekly';
+  for (const field of [bucket?.window, bucket?.bucketId, bucket?.id, bucket?.displayName, bucket?.name]) {
+    const value = text(field)?.replace(/_/g, ' ');
+    if (!value) continue;
+    if (SESSION_WINDOW.test(value)) return '5h';
+    if (WEEKLY_WINDOW.test(value)) return 'weekly';
+  }
   return null;
 }
 

@@ -21,7 +21,7 @@
       },
       "index.html": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/index.html",
-        "sha256": "9fa625259ef9a68ead0a92bda37428c7bb3b2b4540dd3ec24067da3c148d9c1a"
+        "sha256": "1eca5c81bf7c72328d5bd39033c07300dbaf566fedd161ba3d52e3320c20e4e6"
       },
       "core/events.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/events.js",
@@ -61,11 +61,11 @@
       },
       "features/quota-monitor.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/quota-monitor.js",
-        "sha256": "d417453f48da214814828f19e0cea08e8b3fae432e08cc65a21eb19d5ab31991"
+        "sha256": "041cbdbf1336bc486c152eb9d3b89d057767a4170091f7b43ed24e9a5e97a5fb"
       },
       "features/context-widget.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/context-widget.js",
-        "sha256": "2d72b5ea0496b2a2f1c03cb9713a412d56b73a4604632871aa12015bec0ed931"
+        "sha256": "e84bdbcb2610187e979a666b3072c9e6ba8cbeae94481678fff1b9f8682a3839"
       },
       "features/conversation-context.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/conversation-context.js",

@@ -63,6 +63,16 @@ test('quota summary normalizes nested groups, windows, model keys and oneof rema
   assert.equal(parsed.groups[2].buckets[0].disabled, true);
 });
 
+test('window metadata takes precedence over IDs and translated display names', () => {
+  const quota = parseQuotaSummary({ groups: [{ buckets: [
+    { window: 'weekly', bucketId: 'session', displayName: '5 hour limit' },
+    { bucketId: 'gemini_5h_limit' }, { bucketId: 'model_weekly' },
+    { name: '5 小时限额' }, { name: '每周限额' }, { name: '7-day limit' }, { name: 'Daily' }
+  ] }] });
+  assert.deepEqual(quota.groups[0].buckets.map(bucket => bucket.window),
+    ['weekly', '5h', 'weekly', '5h', 'weekly', 'weekly', null]);
+});
+
 test('legacy user status supplies model-level fallback quotas', () => {
   const parsed = parseLegacyStatus({
     userStatus: {

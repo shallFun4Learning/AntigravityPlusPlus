@@ -34,7 +34,7 @@ The first use of account management displays a risk notice that requires an expl
 
 ### Quota rings and context monitoring
 
-- The **quota ring** appears inside the Antigravity composer. It prefers the active model's quota and falls back to a shared model-family quota when an exact model window is unavailable.
+- The green **quota ring** in the composer shows the remaining five-hour allowance on the upper arc and the weekly allowance on the lower arc. The center shows the lowest available percentage. Hover to see both percentages. A dotted arc indicates an unavailable reading. A faint solid arc indicates an exhausted allowance.
 - Click the ring to view the weekly and five-hour windows, remaining percentages, and reset times supplied by the local service.
 - Distinguishes exhausted, unknown, disabled, and unavailable states. An effective remaining quota below 1% displays as **0%**, preventing an exhausted quota from appearing as 1%.
 - The **context ring** shows estimated usage, model and generation speed. On desktop, it shows a post-compaction estimate when the client reports reduced usage after compaction. Click the ring to refresh the reading.
