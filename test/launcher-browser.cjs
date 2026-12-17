@@ -226,9 +226,14 @@ async function main() {
     await waitFor(riskVisible);
     assert.equal(await evaluate("document.getElementById('accountRiskCheckbox').checked"), false);
     assert.equal(await evaluate("document.getElementById('accountRiskAccept').disabled"), true);
-    assert.match(await evaluate("document.getElementById('accountRiskDescription').textContent"), /封禁/);
-    assert.match(await evaluate("document.getElementById('accountRiskDescription').textContent"), /法律法规/);
-    assert.match(await evaluate("document.getElementById('accountRiskDescription').textContent"), /Google 服务条款/);
+    const notice = await evaluate("document.getElementById('accountRiskDescription').textContent");
+    assert.match(notice, /本机.*一键切换.*已授权/);
+    assert.match(notice, /不提供反向代理.*AI Agent.*无法.*调用模型.*账号额度/);
+    assert.match(notice, /项目维护者尚未发现.*账号封禁报告/);
+    assert.match(notice, /今后仍存在账号受限、停用或封禁的风险/);
+    assert.match(notice, /法律法规.*Google 服务条款.*Antigravity 使用政策/);
+    assert.match(notice, /重启.*先保存/);
+    await screenshot('account-risk');
     await click('accountRiskAccept');
     assert.equal(calls.some(call => call.route === '/api/accounts/import-current'), false);
     assert.equal(calls.some(call => call.input.accountRiskAcknowledged === true), false);

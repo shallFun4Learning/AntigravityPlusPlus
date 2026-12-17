@@ -223,7 +223,9 @@ summary { cursor: pointer; font-weight: 550; }
 .account-oauth-status { color: var(--accent); padding: 8px 0 12px; }
 .account-oauth-status.success { color: var(--green); } .account-oauth-status.error { color: var(--danger); }
 .account-callback-hint, .account-risk-note { color: var(--muted); font-size: 12px; margin-top: 5px; }
-.account-risk-warning { color: var(--warn); font-weight: 600; }
+.account-risk-card { width: min(520px, 100%); }
+.account-risk-description { display: grid; gap: 10px; margin-bottom: 14px; }
+.account-risk-warning { display: block; color: var(--warn); font-weight: 600; }
 .account-risk-check { display: flex; gap: 8px; align-items: baseline; padding: 11px; background: var(--subtle); border-radius: 7px; }
 .account-risk-check input { flex: none; accent-color: var(--action); }
 .account-confirm-danger { color: white; background: #ae3347; }

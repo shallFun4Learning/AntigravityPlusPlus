@@ -42,7 +42,7 @@
     <div class="side-foot">
       <button id="themeToggleBtn" data-action="toggle-theme" aria-label="切换外观"><svg class="icon"><use href="#ic-theme"/></svg><span id="themeToggleText">切换外观</span></button>
       <button id="updateBtn" data-action="check-update" title="检查更新"><svg class="icon"><use href="#ic-update"/></svg><span id="updateActionText">检查更新</span></button>
-      <small id="versionBadge">v0.1.5</small>
+      <small id="versionBadge">v0.1.6</small>
     </div>
   </aside>
   <main>
@@ -151,17 +151,19 @@
   <div class="modal-backdrop" id="accountRiskModal" style="display:none;">
     <div class="modal-card account-risk-card" role="dialog" aria-modal="true" aria-labelledby="accountRiskTitle" aria-describedby="accountRiskDescription">
       <div class="modal-head">
-        <div class="modal-title" id="accountRiskTitle">账号管理使用风险提示</div>
+        <div class="modal-title" id="accountRiskTitle">账号切换说明与风险提示</div>
         <button type="button" class="modal-close-btn" id="accountRiskClose" aria-label="关闭风险提示">×</button>
       </div>
       <div class="account-risk-description" id="accountRiskDescription">
-        <p class="account-risk-warning">使用账号管理功能可能触发 Google 风控，存在账号受限、停用或封禁的风险。</p>
-        <p class="modal-desc">请遵守您所在地适用的法律法规、Google 服务条款及 Antigravity 相关使用政策，合理使用账号管理功能。</p>
-        <p class="modal-desc">请自行评估并承担使用风险。本项目无法保证账号不会受到限制。</p>
+        <p>账号管理仅用于在本机一键切换已授权的 Antigravity 账号。授权有效期间，通常无需再次通过浏览器登录和授权。</p>
+        <p><strong>本功能不提供反向代理服务。</strong>其他 AI Agent 或第三方应用无法通过它调用模型或使用您的账号额度。</p>
+        <p>截至目前，项目维护者尚未发现与本功能相关的账号封禁报告。<strong class="account-risk-warning">Google 的风控规则可能调整，今后仍存在账号受限、停用或封禁的风险。</strong></p>
+        <p>请遵守所在地适用的法律法规、Google 服务条款和 Antigravity 使用政策。</p>
+        <p>切换账号会退出并重启所选客户端，请先保存未完成的工作。</p>
       </div>
       <label class="account-risk-check">
         <input type="checkbox" id="accountRiskCheckbox">
-        <span>我已阅读并理解上述风险，并同意遵守当地法律法规及 Google 相关条款。</span>
+        <span>我已了解功能用途和相关风险，并同意遵守上述规定。</span>
       </label>
       <p class="account-risk-error" id="accountRiskError" role="alert" hidden></p>
       <div class="account-risk-note">确认后不再重复提示。</div>

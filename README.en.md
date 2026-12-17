@@ -15,11 +15,15 @@
 
 Antigravity++ is an independent launcher for Antigravity desktop and IDE clients. Manage multiple accounts, import an existing local login, and switch accounts from one panel. Quota rings inside the Antigravity composer show the active model's remaining quota and reset times.
 
-It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.5**.
+It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.6**.
 
 ## Features
 
 ### Multi-account management
+
+Account management is for **one-click switching between authorized accounts** in the local Antigravity client. While authorization remains valid, you can usually switch without signing in and granting access again in a browser.
+
+**Account management does not provide a reverse proxy.** Other AI agents and third-party apps cannot use this feature to call Antigravity models or consume your account's quota.
 
 - **Import the current login**: read existing local Antigravity credentials into the account store without exiting the running client.
 - **Add through browser login**: generate a Google authorization link with open and copy actions. A local callback identifies the email and saves the account automatically.
@@ -28,9 +32,13 @@ It also provides local proxy configuration, reversible interface localization, a
 - **Separate current-account selections**: track the desktop client and IDE independently, refresh access credentials, and remove local account records.
 - **Encrypted local storage**: keep the account index locally and encrypt credentials with AES-256-GCM using a separate local key.
 
-The first use of account management displays a risk notice that requires an explicit checkbox confirmation. Acceptance is saved locally, so later launches do not repeat the notice.
+> **Account risk notice**
+>
+> The maintainers are currently unaware of any reports of account bans linked to this project's account switching feature. Google may change its enforcement practices, and accounts could still face restrictions, suspension, or a ban in the future.
+>
+> Follow applicable local laws, the Google Terms of Service, and Antigravity's usage policies. Switching accounts closes and restarts the selected client. Save your work first.
 
-> Account management may trigger Google's risk controls and result in account restrictions, suspension, or bans. Follow applicable local laws, Google's terms, and Antigravity's usage policies. Switching accounts exits and restarts the client; save unfinished work first.
+On first use, read the notice and check the box to continue. Your acknowledgment is saved locally, so later launches do not repeat the notice.
 
 ### Quota rings and context monitoring
 
@@ -135,7 +143,7 @@ The update manifest is stored in `update-manifest.json`. By default, it reads ve
 
 GitHub Actions verifies JavaScript modules, runs the full test suite, executes browser regression tests, and builds the Tauri application. A Release with complete application packages and SHA-256 checksums is published only after Windows x64, macOS Apple Silicon, and macOS Intel all succeed. A failure on any platform stops publication.
 
-- A push to `main` publishes a preview such as `v0.1.5-preview.<run-number>`, using the version from `package.json`.
+- A push to `main` publishes a preview such as `v0.1.6-preview.<run-number>`, using the version from `package.json`.
 - A manual workflow run on `main` also builds and publishes a preview.
 - A `v<version>` tag publishes the corresponding version. Versions with suffixes such as `beta` remain prereleases. The tag must match the versions in `package.json`, `package-lock.json`, the Tauri configuration, and Cargo.
 

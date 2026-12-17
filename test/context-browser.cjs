@@ -20,7 +20,7 @@ async function main() {
   const ide = process.argv.includes('--ide');
   if (!executable || !fs.existsSync(executable)) throw new Error('Supply an installed Chromium executable');
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'easyag-context-browser-'));
-  const html = `<!doctype html><html><head>${ide ? '<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for &apos;script&apos;; trusted-types &apos;none&apos;">' : ''}<style>
+  const html = `<!doctype html><html><head><meta charset="utf-8">${ide ? '<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for &apos;script&apos;; trusted-types &apos;none&apos;">' : ''}<style>
     body{background:#202124;color:#eee;font:13px system-ui;padding:40px;margin:0}
     .composer{width:min(650px,100%);border:1px solid #555;padding:10px;box-sizing:border-box}
     [contenteditable]{height:80px;background:transparent}#actions{display:flex;flex-direction:row;align-items:center;gap:6px;height:32px}
@@ -87,6 +87,7 @@ async function main() {
       if (await evaluate("Boolean(document.getElementById('easyag-context-monitor'))")) break;
       await sleep(100);
     }
+    assert.equal(await evaluate('document.characterSet'), 'UTF-8');
     assert.equal(await evaluate("document.getElementById('easyag-context-monitor').shadowRoot.getElementById('context-value').textContent"), '43');
     await checkQuota();
     if (ide) assert.equal(await evaluate("(()=>{try{document.createElement('div').innerHTML='';return false}catch(error){return error instanceof TypeError}})()"), true, 'Fixture must enforce Trusted Types');
