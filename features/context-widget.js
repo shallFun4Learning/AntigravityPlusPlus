@@ -22,6 +22,12 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
   };
   const visible = element => element?.isConnected && !element.closest('[hidden],[inert]')
     && element.getClientRects().length && win.getComputedStyle(element).visibility !== 'hidden';
+  // Side Question renders a second full composer, but /c/<id> still names the
+  // main conversation. Never pair its editor or model selector with that route.
+  const sideComposer = '[data-side-panel-composer],[data-testid="side-question-tab-content"],'
+    + '[data-testid="side-question-tab-composer"],[data-testid="side-question-panel"],[data-testid="subagent-tab-composer"]';
+  const inSideComposer = element => Boolean(element?.closest?.(sideComposer));
+  const mainControl = element => !inSideComposer(element) && visible(element);
   function safeLayout(pair) {
     const style = win.getComputedStyle(pair.row), branchStyle = win.getComputedStyle(pair.branch);
     if (!['flex', 'inline-flex'].includes(style.display) || style.flexDirection !== 'row'
@@ -34,23 +40,28 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
       && Math.min(r.right, e.right) > Math.max(r.left, e.left) && p.height <= e.height + r.height + 96;
   }
   function findComposer() {
-    const editors = [...doc.querySelectorAll('[contenteditable="true"][role="textbox"],[contenteditable="true"][role="combobox"]')].filter(visible);
+    const editors = [...doc.querySelectorAll('[contenteditable="true"][role="textbox"],[contenteditable="true"][role="combobox"]')].filter(mainControl);
     const pairs = [];
     for (const anchor of doc.querySelectorAll('[data-testid="model-selector-trigger"]')) {
-      if (!visible(anchor)) continue;
+      if (!mainControl(anchor)) continue;
+      const view = anchor.closest('[data-testid="conversation-view"]');
       for (const editor of editors) {
+        if (editor.closest('[data-testid="conversation-view"]') !== view) continue;
         let row = anchor.parentElement, distance = 0;
         while (row?.parentElement && !row.parentElement.contains(editor) && row.parentElement !== doc.body) { row = row.parentElement; distance++; }
         if (!row || row.contains(editor) || !row.parentElement?.contains(editor) || [doc.body, doc.documentElement].includes(row.parentElement)) continue;
         let branch = anchor;
         while (branch.parentElement !== row) branch = branch.parentElement;
-        const pair = { row, branch, editor, anchor, distance };
+        const pair = { row, branch, editor, anchor, distance, view };
         if (safeLayout(pair)) pairs.push(pair);
       }
     }
-    // Deliberately no generic combobox or title-label fallback: ambiguous layouts stay untouched.
-    pairs.sort((a, b) => a.distance - b.distance);
-    return pairs.length && (pairs.length === 1 || pairs[0].distance < pairs[1].distance) ? pairs[0] : null;
+    // Prefer the host's conversation view. Within it, preserve the ambiguity
+    // guard rather than choosing by DOM order, focus or pane width.
+    const primary = pairs.filter(pair => pair.view);
+    const candidates = primary.length ? primary : pairs;
+    candidates.sort((a, b) => a.distance - b.distance);
+    return candidates.length && (candidates.length === 1 || candidates[0].distance < candidates[1].distance) ? candidates[0] : null;
   }
   function hideCard(target, trigger) {
     if (!target) return;
@@ -430,7 +441,7 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     let blocked = r.width + 1 < shadow.getElementById('strip').scrollWidth || r.right > row.right + 1 || r.left < row.left - 1 || !safeLayout(composer);
     const controlSelector = 'button,input,[role="button"],[role="combobox"]';
     if (!blocked) for (const control of composer.row.parentElement.querySelectorAll(controlSelector)) {
-      if (!visible(control)) continue;
+      if (!mainControl(control)) continue;
       const c = control.getBoundingClientRect();
       const overlap = Math.min(r.right, c.right) - Math.max(r.left, c.left) > 1
         && Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top) > 1;
@@ -480,10 +491,10 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     // page too. Quota statistics do not require a conversation ID.
     const found = findComposer();
     if (!found) { hideCards(); node?.remove(); composer = null; resizeObserver?.disconnect(); return; }
-    const changed = composer?.row !== found.row || composer?.branch !== found.branch;
+    const changed = composer?.row !== found.row || composer?.branch !== found.branch || composer?.editor !== found.editor;
     composer = found;
     if (!node) createNode();
-    if (!node.isConnected || changed) {
+    if (node.parentElement !== found.row || !node.isConnected || changed) {
       hideCards(); found.row.insertBefore(node, found.branch.nextSibling);
       resizeObserver?.disconnect();
       if (typeof win.ResizeObserver === 'function') {
@@ -514,7 +525,7 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
     const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
     return path.find(isButton);
   };
-  const belongsToComposer = control => Boolean(control && composer
+  const belongsToComposer = control => Boolean(control && composer && !inSideComposer(control)
     && (composer.row?.contains?.(control) || composer.row?.parentElement?.contains?.(control)));
   function scheduleSendRefresh() {
     if (disposed || typeof win.setTimeout !== 'function') return;
@@ -578,14 +589,14 @@ function installContextWidget(win, doc, options, report, readConversationId, bin
   const onSendClick = event => {
     if (event.composedPath?.().includes(node)) return;
     const control = controlFromEvent(event);
-    if (isSendControl(control) && belongsToComposer(control)) scheduleSendRefresh();
+    if (belongsToComposer(control) && isSendControl(control)) scheduleSendRefresh();
   };
   const onSubmit = event => {
     if (belongsToComposer(event.target)) scheduleSendRefresh();
   };
   const onKey = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing
-      && composer?.editor && (event.target === composer.editor || composer.editor.contains?.(event.target))) {
+      && composer?.editor && !inSideComposer(event.target) && (event.target === composer.editor || composer.editor.contains?.(event.target))) {
       scheduleSendRefresh();
       return;
     }

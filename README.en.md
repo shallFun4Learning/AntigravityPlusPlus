@@ -15,7 +15,7 @@
 
 Antigravity++ is an independent launcher for the Antigravity desktop app, IDE, and macOS CLI. Manage accounts and a local proxy from one panel. Check usage in the desktop and IDE composer rings or in the CLI status line.
 
-It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.8**.
+It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.9**.
 
 ## Features
 
@@ -46,6 +46,7 @@ On first use, read the notice and check the box to continue. Your acknowledgment
 - Click the ring to view the weekly and five-hour windows, remaining percentages, and reset times supplied by the local service.
 - Distinguishes exhausted, unknown, disabled, and unavailable states. An effective remaining quota below 1% displays as **0%**, preventing an exhausted quota from appearing as 1%.
 - The **context ring** shows estimated usage, model and generation speed. On desktop, it shows a post-compaction estimate when the client reports reduced usage after compaction. Click the ring to refresh the reading.
+- When you open Side Question on desktop, both rings stay in the main composer and continue tracking its conversation and selected model. The sidebar has no rings.
 - Monitoring reads the local language service without uploading conversations, account information, or access credentials to third parties.
 
 Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) on the dashboard or the enhancements page to control each ring independently. Turning one off removes its ring and stops its data collection. The quota ring also works in a new conversation before the first message. On upgrade, both switches inherit your previous monitoring preference.
@@ -157,7 +158,7 @@ The update manifest is stored in `update-manifest.json`. By default, it reads ve
 
 GitHub Actions verifies JavaScript modules, runs the full test suite, executes browser regression tests, and builds the Tauri application. A Release with complete application packages and SHA-256 checksums is published only after Windows x64, macOS Apple Silicon, and macOS Intel all succeed. A failure on any platform stops publication.
 
-- A push to `main` publishes a preview such as `v0.1.8-preview.<run-number>`, using the version from `package.json`.
+- A push to `main` publishes a preview such as `v0.1.9-preview.<run-number>`, using the version from `package.json`.
 - A manual workflow run on `main` also builds and publishes a preview.
 - A `v<version>` tag publishes the corresponding version. Versions with suffixes such as `beta` remain prereleases. The tag must match the versions in `package.json`, `package-lock.json`, the Tauri configuration, and Cargo.
 

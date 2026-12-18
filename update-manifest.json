@@ -1,6 +1,6 @@
 {
   "edition": "plusplus",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "dictVersion": "2026-12-18-hotfix1",
   "dicts": {
     "ui_v2.json": {
@@ -13,7 +13,7 @@
     }
   },
   "runtime": {
-    "version": "0.1.8",
+    "version": "0.1.9",
     "files": {
       "server.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/server.js",
@@ -21,7 +21,7 @@
       },
       "index.html": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/index.html",
-        "sha256": "1cb287dfd8caf83ce2ca3df4d0f3ddd55c335945232228a279dbb6e435a84f8f"
+        "sha256": "6320b4c1fc895c879c0adcd9deeb8623d45ac1d29780aa2566cab8dfbd677a4e"
       },
       "core/events.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/events.js",
@@ -69,7 +69,7 @@
       },
       "features/context-widget.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/context-widget.js",
-        "sha256": "e84bdbcb2610187e979a666b3072c9e6ba8cbeae94481678fff1b9f8682a3839"
+        "sha256": "910cb00a733525c729a9ee01edb1ab5c65ef0586f52039488da6a1d39d5c62bf"
       },
       "features/conversation-context.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/conversation-context.js",

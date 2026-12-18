@@ -56,11 +56,11 @@ function fixture(options = { context: true, quota: true }) {
   anchor.textContent = 'Gemini 4 Argon';
   anchor.parentElement = row; row.parentElement = container;
   container.children = [editor, row]; row.children = [anchor];
-  let mounted, anchors = [anchor];
+  let mounted, anchors = [anchor], editors = [editor];
   row.insertBefore = node => { mounted = node; node.isConnected = true; node.parentElement = row; };
   const doc = new Element();
   doc.documentElement = new Element(); doc.body = new Element(); doc.hidden = false;
-  doc.querySelectorAll = selector => selector.includes('contenteditable') ? [editor] : anchors;
+  doc.querySelectorAll = selector => selector.includes('contenteditable') ? editors : anchors;
   doc.createElement = () => new Element();
   doc.createElementNS = () => new Element();
   doc.createTextNode = value => Object.assign(new Element(), { textContent: value });
@@ -79,11 +79,12 @@ function fixture(options = { context: true, quota: true }) {
     clearTimeout(key) { timers.delete(key); },
     __easyagNow: () => clock
   });
-  return { win, doc, timers, frames, sent, row,
+  return { win, doc, timers, frames, sent, row, anchor,
     get node() { return mounted; }, get shadow() { return mounted?.shadow; }, editor,
     tick() { for (const callback of timers.values()) callback(); },
     advance(milliseconds) { clock += milliseconds; },
-    setAnchors(value) { anchors = value; }, setModel(value) { anchor.textContent = value; },
+    setAnchors(value) { anchors = value; }, setEditors(value) { editors = value; },
+    setModel(value) { anchor.textContent = value; },
     install(next = options, binding, readId) { installContextWidget(win, doc, next, event => sent.push(event), readId, binding); },
     receiveQuota(sample) { win.__easyagContext.receive(sent.findLast(event => event.type === 'quota-metrics').requestId, sample); }
   };
@@ -100,6 +101,49 @@ const allText = node => [
   typeof node?.textContent === 'string' ? node.textContent : '',
   ...(node?.children || []).map(allText)
 ].join('');
+
+test('side composers cannot take the main rings or change their model, even when listed first', () => {
+  for (const marker of ['[data-side-panel-composer]', '[data-testid="side-question-tab-content"]',
+    '[data-testid="side-question-tab-composer"]', '[data-testid="side-question-panel"]', '[data-testid="subagent-tab-composer"]']) {
+    const f = fixture(), side = fixture();
+    side.setModel('Claude Sonnet');
+    for (const element of [side.anchor, side.editor]) {
+      element.closest = selector => selector.split(',').includes(marker) ? side.row : null;
+    }
+    f.setAnchors([side.anchor, f.anchor]);
+    f.setEditors([side.editor, f.editor]);
+    f.install();
+    assert.ok(f.node?.isConnected, marker);
+    assert.equal(side.node, undefined);
+    f.receiveQuota(quotaResult([{ displayName: 'Gemini 4 Argon', buckets: [{ window: '5h', remainingFraction: .73 }] }]));
+    assert.equal(f.shadow.getElementById('quota-value').textContent, '73');
+    f.setEditors([side.editor]);
+    f.setAnchors([side.anchor]);
+    f.tick();
+    assert.equal(f.node.isConnected, false);
+    assert.equal(side.node, undefined, 'the remaining side composer must not display the main data');
+    f.win.__easyagContext.dispose();
+  }
+});
+
+test('a verified conversation view wins over an unmarked extra composer, while true ties stay untouched', () => {
+  const f = fixture(), other = fixture();
+  f.setAnchors([other.anchor, f.anchor]);
+  f.setEditors([other.editor, f.editor]);
+  f.install();
+  assert.equal(f.node, undefined);
+  assert.equal(other.node, undefined);
+  assert.deepEqual(f.sent, []);
+  const view = {};
+  for (const element of [f.anchor, f.editor]) {
+    element.closest = selector => selector === '[data-testid="conversation-view"]' ? view : null;
+  }
+  f.tick();
+  assert.ok(f.node?.isConnected);
+  assert.equal(other.node, undefined);
+  assert.equal(f.sent[0].conversationId, id);
+  f.win.__easyagContext.dispose();
+});
 
 test('layout skips document-wide control scans and ignores message-only changes', () => {
   const f = fixture();

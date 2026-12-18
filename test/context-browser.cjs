@@ -16,6 +16,100 @@ const id = '11111111-1111-1111-1111-111111111111';
 const otherId = '22222222-2222-2222-2222-222222222222';
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+async function checkSideQuestion(evaluate) {
+  // The desktop client renders another full agent input in the same document.
+  // Keep the sidebar first in DOM order to catch accidental first-match fixes.
+  const layout = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+  const snapshot = () => evaluate(`(() => {
+    const ring = document.getElementById('easyag-context-monitor');
+    return {
+      count: document.querySelectorAll('#easyag-context-monitor').length,
+      main: !!ring?.closest('[data-testid="conversation-view"]'),
+      visible: !!ring?.getClientRects().length && !ring.hidden,
+      context: ring?.shadowRoot.getElementById('context-value')?.textContent,
+      quota: ring?.shadowRoot.getElementById('quota-value')?.textContent
+    };
+  })()`);
+  const expected = { count: 1, main: true, visible: true, context: '43', quota: '67' };
+  await evaluate(`(() => {
+    const main = document.querySelector('.antigravity-agent-side-panel');
+    main.dataset.testid = 'conversation-view';
+    main.dataset.cascadeId = '${id}';
+    const split = document.createElement('div');
+    split.dataset.testid = 'aux-pane-split';
+    split.style.cssText = 'display:flex;height:460px;align-items:end;gap:12px';
+    main.before(split);
+    split.append(main);
+    main.style.cssText = 'flex:1;min-width:0;height:100%;display:flex;align-items:end';
+    const side = document.createElement('aside');
+    side.dataset.testid = 'side-question-tab-content';
+    side.style.cssText = 'order:1;width:310px';
+    const view = document.createElement('div');
+    view.dataset.testid = 'side-question-tab-conversation';
+    view.dataset.cascadeId = '${otherId}';
+    const input = document.createElement('div');
+    input.dataset.testid = 'side-question-tab-composer';
+    input.dataset.sidePanelComposer = '';
+    const clone = document.getElementById('composer').cloneNode(true);
+    clone.querySelector('#easyag-context-monitor')?.remove();
+    clone.removeAttribute('id');
+    clone.querySelector('#actions').removeAttribute('id');
+    clone.lastElementChild.style.cssText = 'display:flex;gap:6px;height:32px';
+    clone.querySelector('#send').id = 'side-send';
+    input.append(clone);
+    side.append(view, input);
+    split.prepend(side);
+  })()`);
+  await layout();
+  assert.deepEqual(await snapshot(), expected, 'Opening Side Question must leave the main composer rings in place');
+  const before = await evaluate('calls.length');
+  await evaluate(`(() => {
+    const side = document.querySelector('aside');
+    side.querySelector('[data-testid="model-selector-trigger"]').textContent = 'Claude Sonnet';
+    const editor = side.querySelector('[contenteditable]');
+    editor.focus();
+    editor.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    side.querySelector('#side-send').click();
+    side.style.width = '375px';
+  })()`);
+  await sleep(1300);
+  assert.deepEqual(await snapshot(), expected, 'Side panel focus, model changes and resizing leave the main readings intact');
+  assert.equal(await evaluate('calls.length'), before, 'Side Question does not schedule a main conversation sample');
+  await evaluate("document.getElementById('send').click()");
+  for (let i = 0; i < 40 && await evaluate('calls.length') === before; i++) await sleep(75);
+  assert.deepEqual(await evaluate(`calls.slice(${before}).map(call => call.conversationId ?? call.type)`),
+    [id, 'quota-metrics'], 'Main send still refreshes both feeds while the sidebar is open');
+  await checkSettingsTranslations(evaluate);
+  await evaluate(`document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-trigger').click()`);
+  assert.ok(await evaluate(`(() => {
+    const ring = document.getElementById('easyag-context-monitor');
+    const box = ring.shadowRoot.getElementById('quota-details').getBoundingClientRect();
+    return box.width > 200 && box.right < document.querySelector('aside').getBoundingClientRect().left;
+  })()`), 'Quota details remain inside the main pane');
+  await evaluate(`document.getElementById('easyag-context-monitor').shadowRoot.getElementById('quota-close').click();
+    document.querySelector('[data-testid="conversation-view"]').hidden = true;`);
+  for (let i = 0; i < 40 && (await snapshot()).count; i++) await sleep(75);
+  assert.equal((await snapshot()).count, 0, 'A lone side input never receives the main conversation readings');
+  await evaluate(`(() => {
+    const main = document.querySelector('[data-testid="conversation-view"]');
+    main.hidden = false;
+    const box = document.getElementById('composer');
+    box.replaceWith(box.cloneNode(true));
+  })()`);
+  await layout();
+  assert.deepEqual(await snapshot(), expected, 'Replacing the main composer remounts its own readings');
+  await evaluate(`(() => {
+    const main = document.querySelector('[data-testid="conversation-view"]');
+    main.removeAttribute('style');
+    main.removeAttribute('data-testid');
+    main.removeAttribute('data-cascade-id');
+    main.parentElement.replaceWith(main);
+  })()`);
+  await layout();
+  assert.equal(await evaluate("document.querySelectorAll('#easyag-context-monitor').length"), 1);
+  console.log('PASS: opening, focusing, resizing and closing Side Question preserves only the main conversation rings');
+}
+
 async function checkSettingsTranslations(evaluate) {
   const dictionary = loadDictionary(path.resolve(__dirname, '..'));
   const result = await evaluate(`(async () => {
@@ -128,6 +222,7 @@ async function main() {
     assert.equal(layout.hidden, false, JSON.stringify(layout));
     const nativeHit = "(()=>{const b=document.getElementById('send'),r=b.getBoundingClientRect();return document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===b;})()";
     assert.equal(await evaluate(nativeHit), true);
+    if (!ide) await checkSideQuestion(evaluate);
     const beforeSend = await evaluate('calls.length');
     await evaluate("document.getElementById('send').click()");
     await sleep(2200);
