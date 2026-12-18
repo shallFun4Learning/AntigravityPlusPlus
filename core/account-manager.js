@@ -77,6 +77,7 @@ function createAccountManager({
   function checkSession(target) {
     const targetSession = sessionFor(target);
     if (session.closed || targetSession.closed) throw new Error('Antigravity++ 正在退出');
+    if (targetSession.cliWatch) throw new Error('CLI 正在监听外部进程，请先停止监听再操作账号。');
     if (targetSession.activeTarget && targetSession.activeTarget.id !== target) {
       throw new Error('另一个客户端正在运行，已取消对错误会话的操作');
     }
@@ -199,7 +200,10 @@ function createAccountManager({
     async importCurrent(requestedTarget) {
       const target = resolveTarget(requestedTarget);
       const info = targetInfo(target);
-      if (target === 'cli') requireCli(info);
+      if (target === 'cli') {
+        checkSession(target);
+        requireCli(info);
+      }
       const credential = target === 'cli'
         ? await cliAccounts.read()
         : await credentialReader({ target, targetInfo: info });

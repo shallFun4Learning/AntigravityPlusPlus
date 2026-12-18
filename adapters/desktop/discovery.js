@@ -103,6 +103,73 @@ function discoverCli(customPath = '', {
   };
 }
 
+// Match the executable, never argv or the parent application. T3 Code may
+// change its active release while an older CLI is still running.
+function createCliProcessProbe(verifyExecutable, {
+  platform = process.platform, home = os.homedir(), arch = process.arch,
+  uid = process.getuid?.(), execute = run, env = process.env, systemDirs
+} = {}) {
+  const verified = new Map();
+  const t3Versions = path.join(home, '.t3', 'tools', 'antigravity-acp', 'darwin-' + arch, 'versions') + path.sep;
+  function canonical(file) {
+    try { return fs.realpathSync(file); } catch { return null; }
+  }
+  function fingerprint(file) {
+    const { dev, ino, size, ctimeMs } = fs.statSync(file);
+    return [dev, ino, size, ctimeMs].join(':');
+  }
+  return async (settings = {}, signal) => {
+    if (platform !== 'darwin' || !Number.isSafeInteger(uid) || uid < 0 || typeof verifyExecutable !== 'function') {
+      throw new Error('当前环境无法验证 CLI 进程');
+    }
+    // comm contains the executable path only. Use a fixed locale for lstart.
+    const { stdout } = await execute('/bin/ps', ['-ww', '-U', String(uid), '-o', 'pid=,uid=,stat=,lstart=,comm='],
+      { timeout: 4000, maxBuffer: 4 * 1024 * 1024, env: { LC_ALL: 'C' }, signal });
+    const selected = discoverCli(settings.customCliPath, { platform, home, arch, env, systemDirs });
+    const selectedPath = selected.exists && canonical(selected.appExe);
+    const matches = new Map();
+    for (const line of stdout.split(/\r?\n/)) {
+      const row = line.match(/^\s*(\d+)\s+(\d+)\s+(\S+)\s+(\w+ +\w+ +\d+ +\d+:\d+:\d+ +\d{4})\s+(\/.+)$/);
+      if (!row || Number(row[2]) !== uid || row[3].startsWith('Z')) continue;
+      const executable = row[5];
+      const known = executable === selected.appExe || executable === selectedPath;
+      if (!known && !/\/(?:agy|antigravity|antigravity-cli)$/.test(executable)) continue;
+      const file = canonical(executable);
+      if (!file || !isExecutable(file)) continue;
+      const pid = Number(row[1]);
+      const startedAt = Date.parse(row[4]);
+      if (!Number.isSafeInteger(pid) || pid <= 1 || !Number.isFinite(startedAt)) continue;
+      const installSource = executable.startsWith(t3Versions) || file.startsWith(t3Versions)
+        ? 't3' : file === selectedPath ? selected.installSource : 'other';
+      if (!matches.has(file)) matches.set(file, []);
+      matches.get(file).push({ pid, startedAt, installSource });
+    }
+
+    // Cache only while a binary is present and unchanged. A different program
+    // with the same name must not mask a valid CLI running alongside it.
+    for (const file of verified.keys()) if (!matches.has(file)) verified.delete(file);
+    const processes = [];
+    let selectedRejected = false;
+    for (const [file, instances] of matches) {
+      signal?.throwIfAborted();
+      try {
+        const identity = fingerprint(file);
+        if (verified.get(file) !== identity) {
+          if (await verifyExecutable(file) !== file || identity !== fingerprint(file)) throw new Error('CLI 已改变');
+          signal?.throwIfAborted();
+          verified.set(file, identity);
+        }
+        processes.push(...instances);
+      } catch {
+        verified.delete(file);
+        if (file === selectedPath) selectedRejected = true;
+      }
+    }
+    if (!processes.length && selectedRejected) throw new Error('无法验证所选 CLI');
+    return processes.sort((a, b) => a.pid - b.pid);
+  };
+}
+
 function discoverStandalone(customPath = '') {
   const profile = process.platform === 'darwin'
     ? path.join(os.homedir(), 'Library/Application Support/Antigravity')
@@ -310,6 +377,7 @@ async function detectRunningTarget(preferred = 'auto', settings = {}) {
 module.exports = {
   normalizePath,
   discoverCli,
+  createCliProcessProbe,
   isExecutable,
   discoverStandalone,
   discoverIde,

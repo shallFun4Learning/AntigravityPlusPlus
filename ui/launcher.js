@@ -21,6 +21,7 @@ const pendingEnhancements = new Map();
 let currentTargets = {};
 let sessionStates = {};
 let cliWorkingDirectoryOptions = null;
+let cliWatchPending = false;
 let accountState = { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } };
 let accountOAuthPollTimer = null;
 let accountOAuthPollInFlight = false;
@@ -87,7 +88,8 @@ function updateProxyUi(enabled) {
     element('proxyPortInput').disabled = !enabled || busyOrRunning;
   }
   if (badge) {
-    badge.textContent = enabled ? (viewedTarget === 'cli' ? '仅用于本次 CLI 会话' : '仅用于 Antigravity 进程')
+    badge.textContent = sessionStates[viewedTarget]?.watchOnly ? '外部 CLI 沿用启动方的代理'
+      : enabled ? (viewedTarget === 'cli' ? '仅用于本次 CLI 会话' : '仅用于 Antigravity 进程')
       : viewedTarget === 'cli' ? '不注入代理' : '直连模式';
   }
   updatePortSelection();
@@ -140,7 +142,8 @@ function updatePortSelection() {
       : valid ? `自定义 ${value}` : '待输入有效端口';
   }
   if (hint) {
-    if (proxyLocked()) hint.textContent = '各版本共用代理设置，全部退出后可修改。';
+    if (proxyLocked()) hint.textContent = '使用启动器代理设置的客户端退出后可修改。';
+    else if (sessionStates[viewedTarget]?.watchOnly) hint.textContent = '此设置仅影响下次从 Antigravity++ 启动的客户端。';
     else if (!element('proxyToggle').checked) hint.textContent = viewedTarget === 'cli' ? '本次 CLI 启动会清除继承的代理变量。' : '直连模式已开启。';
     else if (selectedName) hint.textContent = `${selectedName} 常用端口 · 也可输入自定义端口`;
     else hint.textContent = valid ? '自定义端口' : '请输入 1–65535 的整数';
@@ -156,11 +159,13 @@ function switchingTarget(target = viewedTarget) {
   return switching() && switchProgress?.target === target;
 }
 function sessionInUse(target = viewedTarget) {
-  return switchingTarget(target) || ['running', 'preparing', 'launching', 'cleaning'].includes(phaseFor(target));
+  return switchingTarget(target) || (!sessionStates[target]?.watchOnly
+    && ['running', 'preparing', 'launching', 'cleaning'].includes(phaseFor(target)));
 }
 function proxyLocked() { return ['hub', 'ide', 'cli'].some(sessionInUse); }
 function targetMissing() { return currentTargets[viewedTarget]?.exists === false; }
 function switchBlockedReason() {
+  if (viewedTarget === 'cli' && (cliWatchPending || sessionStates.cli?.watchOnly)) return '仅接管期间不切换外部 CLI 的账号。';
   if (viewedTarget === 'cli' && (element('cliDirectoryError').textContent || unavailableDirectory())) return '请先在工作台修正 CLI 工作目录。';
   if (targetMissing()) return `未检测到${targetLabel(viewedTarget)}，请先安装或设置路径。`;
   if (['preparing', 'launching', 'cleaning'].includes(phaseFor())) return '请等待客户端操作完成。';
@@ -212,17 +217,27 @@ function renderPhase() {
   document.body.dataset.uiState = next;
   const busy = ['preparing', 'launching', 'cleaning'].includes(next);
   const button = element('launchBtn');
-  button.disabled = busy || switchingTarget() || (viewedTarget === 'cli' && directoryPickerOpen);
-  button.title = next === 'running' ? '确认后只重启' + targetLabel(viewedTarget) : '';
+  const takeover = element('takeoverBtn');
+  const cli = viewedTarget === 'cli';
+  const watchOnly = cli && Boolean(sessionStates.cli?.watchOnly);
+  button.hidden = watchOnly;
+  button.disabled = busy || switchingTarget() || watchOnly || (cli && (directoryPickerOpen || cliWatchPending));
+  button.title = next === 'running' && !watchOnly ? '确认后只重启' + targetLabel(viewedTarget) : '';
   button.classList.toggle('busy', busy);
   element('proxyToggle').disabled = proxyLocked();
   element('editTargetPath').disabled = sessionInUse();
   element('accountAddBtn').disabled = switching();
-  element('accountImportBtn').disabled = switching() || importPending || targetMissing() || busy;
+  element('accountImportBtn').disabled = switching() || importPending || targetMissing() || busy
+    || watchOnly || (cli && cliWatchPending);
   const proxyEnabled = element('proxyToggle').checked;
   updateProxyUi(proxyEnabled);
   updateEnhancementMonitorUi();
   renderTargetsUi();
+  takeover.hidden = !cli;
+  takeover.disabled = !cli || cliWatchPending || (!watchOnly && (sessionInUse('cli') || importPending));
+  takeover.setAttribute('aria-pressed', String(watchOnly));
+  takeover.title = watchOnly ? '停止监听，外部 CLI 将继续运行' : '等待并自动监测外部启动的 CLI，不打开终端';
+  element('takeoverText').textContent = watchOnly ? (next === 'waiting' ? '停止等待' : '停止监听') : '仅接管';
   let icon = '▷', text = `启动 ${clientName()}`;
   if (switchingTarget()) {
     icon = '◌'; text = '正在切换账号…';
@@ -231,7 +246,7 @@ function renderPhase() {
   } else if (busy) {
     icon = '◌';
     text = { preparing: proxyEnabled ? '正在准备代理环境…' : '正在准备启动环境…', launching: `正在启动 ${clientName()}…`, cleaning: '正在清理并重新启动…' }[next];
-  } else if (next === 'running') {
+  } else if (next === 'running' && !watchOnly) {
     icon = '↻'; text = sessionStates[viewedTarget]?.managed === false ? '重启并接管' : `重启 ${clientName()}`;
   } else if (next === 'error') {
     icon = '↻'; text = '启动失败，点击重试';
@@ -282,6 +297,10 @@ function showPathModal(visible, customTitle, customDesc) {
 function takeoverStatus(id) {
   const phase = phaseFor(id);
   if (switchingTarget(id)) return ['busy', '切号中'];
+  if (sessionStates[id]?.watchOnly) {
+    if (sessionStates[id].watchError) return ['waiting', '检测重试中'];
+    return phase === 'running' ? ['managed', '已接管'] : ['waiting', '等待接管'];
+  }
   if (phase === 'running') {
     return sessionStates[id]?.managed === false ? ['waiting', '待接管'] : ['managed', '已接管'];
   }
@@ -304,24 +323,26 @@ function renderTargetsUi() {
     button.title = targetLabel(target) + ' · ' + label;
   }
   const [kind, label] = takeoverStatus(viewedTarget);
+  const state = sessionStates[viewedTarget] || {};
   const notice = element('targetNotice');
-  notice.hidden = !['missing', 'waiting'].includes(kind);
+  notice.hidden = state.watchOnly ? !state.watchError : !['missing', 'waiting'].includes(kind);
   notice.dataset.missing = String(kind === 'missing');
   if (!notice.hidden) {
-    const title = kind === 'missing' ? '未检测到 ' + clientName() : clientName() + ' 正在运行';
-    const hint = kind === 'missing' ? '若已安装到其他位置，请配置启动路径。'
-      : '增强尚未连接。如需接管并应用代理设置，请保存工作后单独重启此版本。';
+    const title = state.watchOnly ? 'CLI 检测重试中' : kind === 'missing' ? '未检测到 ' + clientName() : clientName() + ' 正在运行';
+    const hint = state.watchError || (kind === 'missing' ? '若已安装到其他位置，请配置启动路径。'
+      : '增强尚未连接。如需接管并应用代理设置，请保存工作后单独重启此版本。');
     if (element('targetNoticeTitle').textContent !== title) element('targetNoticeTitle').textContent = title;
     if (element('targetNoticeText').textContent !== hint) element('targetNoticeText').textContent = hint;
   }
   element('targetPathText').textContent = currentTargets[viewedTarget]?.appExe || '尚未检测到客户端路径。';
-  const state = sessionStates[viewedTarget] || {};
   const badge = element('clientStatusBadge');
   badge.classList.toggle('active', kind === 'managed');
   let detail = label;
   if (kind === 'managed' && viewedTarget !== 'cli') {
     detail += state.cdpSockets ? ' · 增强已连接'
       : state.cdpLoopRunning === false && state.cdpError ? ' · 增强不可用' : ' · 等待增强连接';
+  } else if (viewedTarget === 'cli' && state.watchOnly) {
+    if (state.clientRunning) detail += ' · 仅监测';
   }
   if (badge.querySelector('span').textContent !== detail) badge.querySelector('span').textContent = detail;
   badge.title = state.cdpError || targetLabel(viewedTarget) + ' · ' + detail;
@@ -382,7 +403,10 @@ function renderAccounts(nextState = accountState) {
       cli: nextState?.currentByTarget?.cli || null
     }
   };
-  accountPanel.render({ ...accountState, target: viewedTarget, progress: switchProgress, locked: switching(), switchBlockedReason: switchBlockedReason() });
+  accountPanel.render({
+    ...accountState, target: viewedTarget, progress: switchProgress, locked: switching(), switchBlockedReason: switchBlockedReason(),
+    externalCli: sessionStates[viewedTarget]?.watchOnly ? sessionStates[viewedTarget] : null
+  });
 }
 
 function renderStatus(status) {
@@ -914,6 +938,7 @@ function actionFailed(target, error) {
 
 async function launch() {
   const target = viewedTarget;
+  if (target === 'cli' && (cliWatchPending || sessionStates.cli?.watchOnly)) return;
   if (switchingTarget(target) || pendingActions.has(target)) return;
   if (phaseFor(target) === 'running') { showProcessModal(); return; }
   if (sessionInUse(target)) return;
@@ -934,6 +959,26 @@ async function launch() {
     }
   } finally {
     setPendingAction(target, null);
+  }
+}
+
+async function toggleCliTakeover() {
+  if (viewedTarget !== 'cli' || cliWatchPending || sessionInUse('cli')) return;
+  const active = Boolean(sessionStates.cli?.watchOnly);
+  cliWatchPending = true;
+  element('actionNotice').hidden = true;
+  renderPhase();
+  renderAccounts();
+  try {
+    renderStatus(await api.setCliWatch(!active));
+  } catch (error) {
+    if (error.sessions) renderStatus(error);
+    if (viewedTarget === 'cli') report(error);
+    else appendLog('SYSTEM', 'CLI 版 · ' + error.message, 'tag-alert');
+  } finally {
+    cliWatchPending = false;
+    renderPhase();
+    renderAccounts();
   }
 }
 
@@ -1098,6 +1143,7 @@ const actions = {
   'dismiss-process': dismissProcessModal,
   'clean-process': cleanProcesses,
   launch,
+  takeover: toggleCliTakeover,
   hide: () => api.hide(),
   'toggle-theme': toggleTheme,
   'check-update': checkUpdate,

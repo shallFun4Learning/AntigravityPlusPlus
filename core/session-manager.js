@@ -53,6 +53,13 @@ class SessionManager {
   cleanAndLaunch(target = this.preferred()) { return this.run('cleanAndLaunch', target); }
   stopOnly(target = this.preferred()) { return this.run('stopOnly', target); }
 
+  setCliWatch(enabled) {
+    const cli = this.forTarget('cli');
+    if (this.closed || !cli) return { ok: false, code: 'UNAVAILABLE', error: 'CLI 监听仅支持 macOS' };
+    if (enabled && !this.canAttach('cli')) return { ok: false, code: 'BUSY', error: '请等待 CLI 账号切换完成。' };
+    return cli.setCliWatch(enabled);
+  }
+
   async attachExisting() {
     if (this.closed) return;
     await Promise.all(Object.entries(this.sessions).map(([target, session]) => {

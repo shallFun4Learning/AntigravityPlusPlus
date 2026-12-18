@@ -1,14 +1,19 @@
 const { spawn } = require('node:child_process');
 const { buildProxyLaunch } = require('../features/proxy');
 
+const CLI_WATCH_LOCK = Object.freeze({
+  ok: false, code: 'CLI_WATCH_ACTIVE', error: 'CLI 处于仅接管模式，请先停止监听。'
+});
+
 class Session {
-  constructor({ settings, desktop, cdp, events, host, testMode = false, spawnProcess = spawn, onStart = () => {}, targetId = null, onChange }) {
-    Object.assign(this, { settings, desktop, cdp, events, host, testMode, spawnProcess, onStart, targetId, onChange });
+  constructor({ settings, desktop, cdp, events, host, testMode = false, spawnProcess = spawn, onStart = () => {}, targetId = null, onChange, cliWatchIntervalMs = 1500 }) {
+    Object.assign(this, { settings, desktop, cdp, events, host, testMode, spawnProcess, onStart, targetId, onChange, cliWatchIntervalMs });
     this.phase = 'idle';
     this.child = null;
     this.closed = false;
     this.generation = 0;
     this.activeTarget = null;
+    this.cliWatch = null;
   }
 
   resolveTarget(requested) {
@@ -25,13 +30,16 @@ class Session {
     const target = this.activeTarget || info || (this.targetId ? { id: this.targetId } : this.resolveTarget());
     const running = this.phase === 'running';
     const connected = running && Boolean(this.cdp?.status?.cdpSockets);
-    // External desktop processes are only observed until the renderer connects.
-    // The CLI adapter only reports sessions owned by our terminal helper.
+    // An external CLI is visible to the user, but never a child we can control.
     return {
       phase: this.phase,
       clientRunning: running,
-      managed: running && (target.id === 'cli' || Boolean(this.child) || connected),
-      source: running ? (this.child ? 'launched' : 'attached') : null,
+      managed: running && !this.cliWatch && (target.id === 'cli' || Boolean(this.child) || connected),
+      source: running ? (this.cliWatch ? 'external' : this.child ? 'launched' : 'attached') : null,
+      ...(this.cliWatch && {
+        watchOnly: true, watchError: this.cliWatch.error,
+        processCount: this.cliWatch.processes.length, processes: this.cliWatch.processes
+      }),
       cdpSockets: connected ? this.cdp.status.cdpSockets : 0,
       cdpLoopRunning: running && Boolean(this.cdp?.status?.cdpLoopRunning),
       cdpError: running ? this.cdp?.status?.cdpError || '' : '',
@@ -47,7 +55,59 @@ class Session {
     else this.events.publish(this.snapshot());
   }
 
+  setCliWatch(enabled) {
+    if (this.closed || this.targetId !== 'cli' || typeof enabled !== 'boolean') {
+      return { ok: false, code: 'UNAVAILABLE', error: '当前无法设置 CLI 监听' };
+    }
+    if (enabled === Boolean(this.cliWatch)) return { ok: true };
+    if (!enabled) {
+      this.clearCliWatch();
+      this.change('idle');
+      this.events.log('SYSTEM', '已停止监听，外部 CLI 不受影响', 'tag-proxy');
+      return { ok: true };
+    }
+    if (!['idle', 'error'].includes(this.phase) || this.finishing) {
+      return { ok: false, code: 'BUSY', error: '请先结束本启动器的 CLI 会话。' };
+    }
+    this.generation++; // Ignore an older, still pending check for a terminal helper.
+    const watch = this.cliWatch = { processes: [], error: '', timer: null, controller: new AbortController() };
+    this.change('waiting');
+    this.events.log('SYSTEM', '正在等待外部启动 Antigravity CLI', 'tag-proxy');
+    const poll = async () => {
+      let processes = watch.processes, error = '';
+      try {
+        processes = await this.desktop.listExternalCli(this.settings.get(), watch.controller.signal);
+      } catch {
+        error = '暂时无法确认 CLI 进程或签名，正在自动重试。';
+      }
+      // One scan at a time. A stop, close or new watch invalidates old results.
+      if (this.cliWatch !== watch || this.closed) return;
+      // A replacement between polls can keep the count (and even PID) unchanged.
+      if (JSON.stringify(processes) !== JSON.stringify(watch.processes) || error !== watch.error) {
+        watch.processes = processes;
+        watch.error = error;
+        this.change(processes.length ? 'running' : 'waiting');
+        const message = processes.length ? '已接管外部 CLI 的运行监测（' + processes.length + ' 个进程）' : '正在等待外部启动 Antigravity CLI';
+        this.events.log('SYSTEM', error || message, error ? 'tag-warn' : 'tag-proxy');
+      }
+      if (this.cliWatch === watch) {
+        watch.timer = setTimeout(poll, error ? Math.min(5000, this.cliWatchIntervalMs * 4) : this.cliWatchIntervalMs);
+        watch.timer.unref?.();
+      }
+    };
+    void poll();
+    return { ok: true };
+  }
+
+  clearCliWatch() {
+    if (!this.cliWatch) return;
+    clearTimeout(this.cliWatch.timer);
+    this.cliWatch.controller.abort();
+    this.cliWatch = null;
+  }
+
   async launch(requested) {
+    if (this.cliWatch) return CLI_WATCH_LOCK;
     if (this.closed) return { ok: false, error: 'Antigravity++ 正在退出' };
     if (requested !== undefined && !['hub', 'ide', 'cli'].includes(requested)) return { ok: false, error: '未知的客户端' };
     if (requested && ((this.targetId && this.targetId !== requested) || (this.activeTarget && this.activeTarget.id !== requested))) {
@@ -132,6 +192,7 @@ class Session {
   }
 
   async cleanAndLaunch(expectedTarget) {
+    if (this.cliWatch) return CLI_WATCH_LOCK;
     if (this.closed || ['preparing', 'launching', 'cleaning'].includes(this.phase)) return { ok: false, error: '当前正在处理启动，请稍候', code: 'BUSY' };
     const target = this.activeTarget || this.resolveTarget();
     if (expectedTarget !== undefined && target.id !== expectedTarget) {
@@ -178,6 +239,7 @@ class Session {
   }
 
   async stopOnly(expectedTarget) {
+    if (this.cliWatch) return CLI_WATCH_LOCK;
     if (this.closed) return { ok: false, error: 'Antigravity++ 正在退出', code: 'CLOSED' };
     if (['preparing', 'launching', 'cleaning'].includes(this.phase)) {
       return { ok: false, error: '当前正在处理启动，请稍候', code: 'BUSY' };
@@ -268,7 +330,8 @@ class Session {
     if (this.finishing) return this.finishing;
     this.finishing = (async () => {
       clearInterval(this.monitor);
-      if (this.activeTarget?.id !== 'cli') await this.cdp?.stop();
+      this.clearCliWatch();
+      if ((this.activeTarget?.id || this.targetId) !== 'cli') await this.cdp?.stop();
       this.child = null;
       this.activeTarget = null;
       this.change('idle');

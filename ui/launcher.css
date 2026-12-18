@@ -78,7 +78,7 @@ nav button[aria-current="page"]:hover { background: var(--tint); }
 .side-foot small { padding: 3px 13px; font-variant-numeric: tabular-nums; }
 main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: none; min-height: 80px; padding: 15px clamp(16px, 3vw, 42px); border-bottom: 1px solid var(--line); background: var(--bg); }
-.header-actions, .target-switcher, .launch-btn { display: flex; align-items: center; }
+.header-actions, .target-switcher, .launch-actions, .launch-btn, .takeover-btn { display: flex; align-items: center; }
 .header-actions { gap: 12px; flex-wrap: wrap; }
 .target-switcher { gap: 2px; padding: 3px; background: var(--rail); border: 1px solid var(--line); border-radius: 10px; }
 .target-switcher button { display: grid; justify-items: center; gap: 2px; min-width: 82px; padding: 5px 11px; border: 1px solid transparent; border-radius: 7px; font-size: 13px; font-weight: 600; white-space: nowrap; }
@@ -95,6 +95,10 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .target-notice strong { color: var(--ink); }
 .target-notice[data-missing="true"] strong { color: var(--warn); }
 .launch-btn { justify-content: center; gap: 7px; min-height: 36px; font-size: 13px; }
+.launch-actions { gap: 7px; flex-wrap: wrap; }
+.takeover-btn { justify-content: center; gap: 6px; min-height: 38px; font-size: 13px; white-space: nowrap; }
+.takeover-btn .icon { width: 16px; height: 16px; }
+.takeover-btn[aria-pressed="true"] { color: var(--accent); background: var(--tint); }
 .launch-btn.busy #launchIcon { animation: rotate 1.4s linear infinite; }
 @keyframes rotate { to { transform: rotate(360deg); } }
 .workspace { flex: 1; min-height: 0; overflow: auto; padding: 24px clamp(16px, 3vw, 42px) 32px; }
@@ -109,6 +113,9 @@ main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .session-copy .caption { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .session-copy h2 { font-size: 21px; margin: 8px 0 3px; }
 .session-copy h2, .session-copy p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-copy[data-watching="true"] p { white-space: normal; }
+#cliProcessList { margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#cliProcessList li { padding-block: 2px; }
 .session-card > button { flex: none; }
 .status-capsule, .count, .current-label { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; line-height: 1.7; padding: 1px 7px; border-radius: 5px; background: var(--subtle); color: var(--muted); white-space: nowrap; }
 .status-capsule.active, .current-label { background: var(--green-bg); color: var(--green); }
@@ -272,7 +279,8 @@ summary { cursor: pointer; font-weight: 550; }
 @media (max-width: 540px) {
   .topbar { align-items: flex-start; }
   .header-actions { width: 100%; justify-content: space-between; }
-  .header-actions .launch-btn { flex: 1; }
+  .header-actions .launch-actions { flex: 1; }
+  .header-actions .launch-actions > button { flex: 1; }
   .header-actions .primary { padding-inline: 10px; }
   .session-card { flex-wrap: wrap; }
 }

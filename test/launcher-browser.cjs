@@ -160,6 +160,16 @@ async function main() {
     }
     if (route === '/api/logs') result = [{ at: new Date().toISOString(), category: 'SYSTEM', message: '启动器已就绪' }];
     if (route === '/api/browse-cli-path') result = { ok: true, path: pickedCliPath, canceled: !pickedCliPath };
+    if (route === '/api/cli/watch') {
+      const enabled = input.enabled === true;
+      const cliSession = {
+        phase: enabled ? 'waiting' : 'idle', clientRunning: false, managed: false,
+        watchOnly: enabled, processCount: 0, watchError: ''
+      };
+      const patch = { sessions: { ...status.sessions, cli: cliSession }, sessionRevision: status.sessionRevision + 1 };
+      publishStatus(patch);
+      result = { ok: true, ...patch };
+    }
     if (route === '/api/config' && input.cliWorkingDirectory === 'missing') {
       res.statusCode = 400;
       result = { ok: false, error: '请选择可访问的 CLI 工作目录' };
@@ -520,6 +530,24 @@ async function main() {
     await waitFor("!document.getElementById('targetCliBtn').hidden");
     await click('targetCliBtn');
     await waitFor("document.getElementById('cliDirectoryHint').textContent.includes('专用目录')");
+    const cliCallsBeforeWatch = calls.length;
+    await click('takeoverBtn');
+    await waitFor("document.getElementById('takeoverText').textContent === '停止等待'");
+    assert.ok(calls.slice(cliCallsBeforeWatch).some(call => call.route === '/api/cli/watch' && call.input.enabled === true));
+    assert.equal(calls.slice(cliCallsBeforeWatch).some(call => call.route === '/api/launch'), false, '等待接管不能启动 CLI');
+    publishStatus({
+      sessions: { ...status.sessions, cli: { phase: 'running', clientRunning: true, managed: false, watchOnly: true, processCount: 1, watchError: '' } },
+      sessionRevision: status.sessionRevision + 1
+    });
+    await waitFor("document.querySelector('#targetCliBtn small').textContent === '已接管'");
+    publishStatus({
+      sessions: { ...status.sessions, cli: { phase: 'waiting', clientRunning: false, managed: false, watchOnly: true, processCount: 0, watchError: '' } },
+      sessionRevision: status.sessionRevision + 1
+    });
+    await waitFor("document.querySelector('#targetCliBtn small').textContent === '等待接管'");
+    await click('takeoverBtn');
+    await waitFor("document.getElementById('takeoverText').textContent === '仅接管'");
+    assert.ok(calls.slice(cliCallsBeforeWatch).some(call => call.route === '/api/cli/watch' && call.input.enabled === false));
     await click('launchBtn');
     await waitFor(visible);
     assert.match(await evaluate("document.getElementById('pathTipText').textContent"), /官方 CLI/);

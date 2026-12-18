@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { discoverCli } = require('../adapters/desktop/discovery');
+const { discoverCli, createCliProcessProbe } = require('../adapters/desktop/discovery');
 const { proxyVariables } = require('../features/proxy');
 const { cliEnvironment, cliArgs, createCliLauncher, cliWorkingDirectoryOptions } = require('../features/cli-launcher');
 const { createCliAccounts } = require('../features/cli-accounts');
@@ -239,6 +239,68 @@ test('CLI sessions skip CDP on launch, reattach, restart and close', async () =>
   assert.equal((await second.cleanAndLaunch('cli')).ok, true);
   assert.equal((await second.stopOnly('cli')).ok, true);
   assert.equal(active, false);
+});
+
+test('CLI takeover waits without starting, attaches after an external launch, and keeps waiting after exit', async t => {
+  let count = 0;
+  let spawnCount = 0;
+  let stopCount = 0;
+  const target = { id: 'cli', name: 'Antigravity CLI', appExe: '/synthetic/agy', exists: true, capabilities: { cdp: false } };
+  const desktop = {
+    resolveTarget: () => target,
+    listExternalCli: async () => count ? [{ pid: 123, startedAt: 0, installSource: 'custom' }] : [],
+    running: async () => count > 0,
+    launchCli: async () => { spawnCount++; return { pid: 1 }; },
+    stop: async () => { stopCount++; return { ok: true }; }
+  };
+  const session = new Session({
+    targetId: 'cli',
+    settings: { get: () => ({ targetApp: 'cli' }) },
+    desktop,
+    events: { log() {}, publish() {} },
+    cdp: null,
+    host: { hide() {} },
+    cliWatchIntervalMs: 10
+  });
+  t.after(() => session.close('test'));
+
+  assert.deepEqual(session.setCliWatch(true), { ok: true });
+  assert.equal(session.phase, 'waiting');
+  assert.equal(spawnCount, 0);
+  await delay(40);
+  count = 1;
+  for (let i = 0; i < 20 && session.phase !== 'running'; i++) await delay(20);
+  assert.equal(session.phase, 'running');
+  assert.equal(session.snapshot(target).watchOnly, true);
+  assert.equal(session.snapshot(target).source, 'external');
+  assert.equal(session.snapshot(target).managed, false);
+  assert.equal(session.snapshot(target).processCount, 1);
+  assert.equal((await session.launch('cli')).code, 'CLI_WATCH_ACTIVE');
+
+  count = 0;
+  for (let i = 0; i < 20 && session.phase !== 'waiting'; i++) await delay(20);
+  assert.equal(session.phase, 'waiting');
+  assert.equal(session.snapshot(target).watchOnly, true);
+  assert.deepEqual(session.setCliWatch(false), { ok: true });
+  assert.equal(session.phase, 'idle');
+  assert.equal(spawnCount, 0);
+  assert.equal(stopCount, 0);
+});
+
+test('external CLI probe matches only verified same-user CLI executables', posix, async t => {
+  const root = temporary(t);
+  const cli = path.join(root, 'agy');
+  fs.writeFileSync(cli, '#!/bin/sh\n', { mode: 0o700 });
+  const verified = [];
+  const probe = createCliProcessProbe(async file => { verified.push(file); return file; }, {
+    platform: 'darwin', home: root, arch: 'arm64', uid: 501, env: {}, systemDirs: [],
+    execute: async () => ({ stdout: ' 501 501  S  Sat Dec 19 00:17:48 2026  ' + cli + '\n 502 501  S  Sat Dec 19 00:17:48 2026  /tmp/other-agy\n' })
+  });
+  const processes = await probe({ customCliPath: cli });
+  assert.equal(processes.length, 1);
+  assert.equal(processes[0].pid, 501);
+  assert.deepEqual(verified, [fs.realpathSync(cli)]);
+  assert.equal((await probe({ customCliPath: cli })).length, 1);
 });
 
 function fixture(t, options = {}) {

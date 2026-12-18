@@ -54,6 +54,12 @@ function createApi(app) {
         await app.session.attachExisting();
         return json(response, app.status());
       }
+      if (method === 'POST' && route === '/api/cli/watch') {
+        const { enabled } = await readBody(request);
+        if (typeof enabled !== 'boolean') return json(response, { ok: false, error: '请指定是否监听 CLI' }, 400);
+        const result = app.session.setCliWatch(enabled);
+        return json(response, { ...result, sessions: app.session.states(), sessionRevision: app.session.revision }, result.ok ? 200 : 409);
+      }
       if (method === 'GET' && route === '/api/accounts') return json(response, app.accountManager.list());
       if (method === 'POST' && route === '/api/accounts/oauth/start') {
         const data = await readBody(request);

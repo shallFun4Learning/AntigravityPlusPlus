@@ -15,7 +15,7 @@
 
 Antigravity++ is an independent launcher for the Antigravity desktop app, IDE, and macOS CLI. Manage accounts and a local proxy from one panel. Check usage in the desktop and IDE composer rings or in the CLI status line.
 
-It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.9**.
+It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.10**.
 
 ## Features
 
@@ -55,7 +55,7 @@ Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) o
 
 - Supports Antigravity desktop, IDE and macOS CLI clients, with automatic discovery of existing installations and custom paths.
 - **Run all three clients side by side.** The highlighted tab shows which client you are viewing. Each tab displays its own status. Starting, restarting, or switching accounts affects only the selected client.
-- The launcher checks for sessions at startup and when its window regains focus. A desktop app or IDE opened elsewhere shows “待接管” until enhancements connect. To apply launch options such as the proxy, save your work and choose “重启并接管”. Only CLI sessions started by Antigravity++ are tracked.
+- The launcher checks for sessions at startup and when its window regains focus. A desktop app or IDE opened elsewhere shows “待接管” until enhancements connect. To apply launch options such as the proxy, save your work and choose “重启并接管”. The CLI has a separate “仅接管” button. Enable it first, then start the CLI from T3 Code, Terminal, or another application. Antigravity++ discovers and tracks the verified process automatically and keeps waiting after it exits. Watch-only mode never starts, stops, or modifies an external CLI and cannot inject Antigravity++ proxy or status-line options into a CLI that was already started.
 - Connects to your own local proxy on a per-process basis without TUN, with common port presets and custom port input.
 - The proxy mode and port (1–65535) are shared across clients. Close all clients before changing them. Direct connections are also supported.
 - Offers a cleanup and restart action for process conflicts or leftover background processes.
@@ -158,7 +158,7 @@ The update manifest is stored in `update-manifest.json`. By default, it reads ve
 
 GitHub Actions verifies JavaScript modules, runs the full test suite, executes browser regression tests, and builds the Tauri application. A Release with complete application packages and SHA-256 checksums is published only after Windows x64, macOS Apple Silicon, and macOS Intel all succeed. A failure on any platform stops publication.
 
-- A push to `main` publishes a preview such as `v0.1.9-preview.<run-number>`, using the version from `package.json`.
+- A push to `main` publishes a preview such as `v0.1.10-preview.<run-number>`, using the version from `package.json`.
 - A manual workflow run on `main` also builds and publishes a preview.
 - A `v<version>` tag publishes the corresponding version. Versions with suffixes such as `beta` remain prereleases. The tag must match the versions in `package.json`, `package-lock.json`, the Tauri configuration, and Cargo.
 

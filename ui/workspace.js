@@ -73,12 +73,30 @@ export function createAccountPanel({ onSwitch, onRefresh, onDelete }) {
   function render(state = model) {
     if (!state) return;
     model = state;
-    const { accounts, currentByTarget, target, progress, locked, switchBlockedReason } = state;
-    const currentId = currentByTarget[target];
+    const { accounts, currentByTarget, target, progress, locked, switchBlockedReason, externalCli } = state;
+    // A saved launcher account says nothing about an external CLI's identity.
+    const currentId = externalCli ? null : currentByTarget[target];
     const current = accounts.find(account => account.id === currentId);
     const targetName = ({ hub: '桌面版', ide: 'IDE 版', cli: 'CLI 版' })[target] || '客户端';
-    element('sessionAccount').textContent = current ? accountDisplayName(current) : '尚未指定账号';
-    element('accountCurrentSummary').textContent = current ? `${targetName} · ${current.email}` : `${targetName} · 可在账号管理中选择登录身份`;
+    const processes = element('cliProcessList');
+    processes.hidden = !externalCli?.processes?.length;
+    processes.parentElement.dataset.watching = String(Boolean(externalCli));
+    if (externalCli) {
+      element('sessionAccount').textContent = externalCli.clientRunning
+        ? `${externalCli.processCount} 个外部 CLI 进程` : '等待外部启动 CLI';
+      element('accountCurrentSummary').textContent = externalCli.clientRunning
+        ? '代理、工作目录和状态栏沿用启动方设置。全部退出后继续等待。'
+        : '从 T3 Code、终端或其他应用启动 CLI 后，会自动接管运行监测。';
+      const names = { custom: '指定路径', system: '系统安装', t3: 'T3 Code 安装', other: '其他路径' };
+      processes.replaceChildren(...(externalCli.processes || []).map(({ pid, startedAt, installSource }) => {
+        const time = new Date(startedAt).toLocaleString('zh-CN', { hour12: false });
+        return textNode('li', '', `${names[installSource]} · PID ${pid} · ${time} 启动`);
+      }));
+    } else {
+      processes.replaceChildren();
+      element('sessionAccount').textContent = current ? accountDisplayName(current) : '尚未指定账号';
+      element('accountCurrentSummary').textContent = current ? `${targetName} · ${current.email}` : `${targetName} · 可在账号管理中选择登录身份`;
+    }
     element('accountCount').textContent = accounts.length;
     if (lastTarget !== target) {
       selectedId = currentId;
@@ -145,7 +163,7 @@ export function createAccountPanel({ onSwitch, onRefresh, onDelete }) {
       element('deleteAccountBtn').disabled = locked;
     }
     const feedback = element('switchProgress');
-    feedback.hidden = !progress || progress.target !== target;
+    feedback.hidden = Boolean(externalCli) || !progress || progress.target !== target;
     if (!feedback.hidden) {
       const name = accounts.find(account => account.id === progress.accountId);
       const prefix = name ? `${accountDisplayName(name)} · ` : '';

@@ -176,7 +176,10 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       const assertMutable = () => {
         const pending = accountManager?.switchStatus;
         const changing = !switching && pending?.state === 'working' ? pending.target : null;
-        const phaseFor = id => id === changing ? 'preparing' : session.forTarget(id)?.phase;
+        // A watched external CLI does not use this launcher's proxy or launch
+        // options, so it must not lock those settings.
+        const phaseFor = id => id === changing ? 'preparing'
+          : session.forTarget(id)?.cliWatch ? 'idle' : session.forTarget(id)?.phase;
         assertLaunchSettingsMutable(input, settings.get(), phaseFor);
       };
       assertMutable();

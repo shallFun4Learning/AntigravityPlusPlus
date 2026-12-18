@@ -1,5 +1,6 @@
 const { stopTarget, canonicalTarget } = require('./process-control');
 const {
+  createCliProcessProbe,
   discoverAllTargets,
   resolveTarget,
   desktopRunning,
@@ -14,6 +15,8 @@ function createDesktopAdapter(testMode = false, { cliLauncher } = {}) {
     capabilities: defaultTarget.capabilities,
     discoverAllTargets: (settings = {}) => discoverAllTargets(settings),
     resolveTarget: (target = 'auto', settings = {}) => resolveTarget(target, settings),
+    // Keep external discovery separate from the private helper's running/stop paths.
+    listExternalCli: testMode ? async () => [] : createCliProcessProbe(cliLauncher?.verifyExecutable),
     detectRunningTarget: testMode ? async () => null : (async (pref = 'auto', settings = {}) => {
       if ((pref === 'cli' || pref === 'auto') && cliLauncher?.running()) return resolveTarget('cli', settings);
       return detectRunningTarget(pref, settings);

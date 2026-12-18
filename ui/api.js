@@ -17,6 +17,7 @@ export async function request(route, { body, method = body === undefined ? 'GET'
 export const api = {
   status: () => request('/api/status'),
   refreshSessions: () => request('/api/refresh-sessions', { body: {} }),
+  setCliWatch: enabled => request('/api/cli/watch', { body: { enabled } }),
   accounts: () => request('/api/accounts'),
   startAccountOAuth: clientKey => request('/api/accounts/oauth/start', { body: clientKey ? { clientKey } : {} }),
   openAccountOAuth: () => request('/api/accounts/oauth/open', { body: {} }),
