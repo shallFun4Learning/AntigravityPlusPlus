@@ -54,7 +54,7 @@ test('discoverStandalone and discoverIde respect customPath', () => {
 
 test('resolveTarget respects preferences and defaults to hub when both or neither installed', () => {
   const resolvedAuto = resolveTarget('auto');
-  assert.ok(['hub', 'ide'].includes(resolvedAuto.id));
+  assert.ok(['hub', 'ide', 'cli'].includes(resolvedAuto.id));
 
   const resolvedHub = resolveTarget('hub');
   assert.equal(resolvedHub.id, 'hub');

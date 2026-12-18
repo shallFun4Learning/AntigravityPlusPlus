@@ -556,6 +556,7 @@ async function readStateDatabase(dbPath, fsImpl = fs) {
 }
 
 async function readCurrentCredentials({ target = 'hub', targetInfo = {}, runImpl = run, fsImpl = fs } = {}) {
+  if (target === 'cli') throw new Error('CLI 仅使用独立的文件登录流程');
   const errors = [];
   const geminiDir = path.join(os.homedir(), '.gemini');
   const dbPath = candidateStateDatabase(targetInfo);
@@ -759,6 +760,7 @@ function candidateStateDatabase(targetInfo) {
 }
 
 async function writeCredentials({ target, targetInfo, account, secrets, writeKeychain = true }) {
+  if (target === 'cli') throw new Error('CLI 仅使用独立的文件登录流程');
   const payload = JSON.stringify(accountPayload(account, secrets));
   const geminiDir = path.join(os.homedir(), '.gemini');
   let fileResult = null;

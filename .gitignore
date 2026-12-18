@@ -43,6 +43,7 @@ settings.json
 accounts.json
 account-secrets.json
 account-secrets.key
+.antigravitypp-cli/
 
 # EasyAG runtime artifacts
 ask-injected.flag

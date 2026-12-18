@@ -19,10 +19,10 @@ let cdpSockets = 0;
 let cdpError = '';
 let dictEntries = 0;
 const enhancementControls = { enableI18n: 'i18nToggle', enableContextMonitor: 'contextMonitorToggle', enableQuotaMonitor: 'quotaMonitorToggle' };
-const enhancements = { enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true };
+const enhancements = { enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true, enableCliStatusLine: true };
 const pendingEnhancements = new Map();
 let currentTargets = {};
-let accountState = { accounts: [], currentByTarget: { hub: null, ide: null } };
+let accountState = { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } };
 let accountOAuthPollTimer = null;
 let accountOAuthPollInFlight = false;
 let accountOAuthAttempt = 0;
@@ -34,6 +34,9 @@ let accountRiskReturnFocus = null;
 let switchPending = false;
 let switchProgress = null;
 let portDraft = false;
+let directoryDraft = false;
+let directoryPickerOpen = false;
+let directorySave = null;
 let savedPort = 7890;
 let modalOpener = null;
 let importPending = false;
@@ -85,7 +88,8 @@ function updateProxyUi(enabled) {
     element('proxyPortInput').disabled = !enabled || busyOrRunning;
   }
   if (badge) {
-    badge.textContent = enabled ? '仅用于 Antigravity 进程' : '直连模式';
+    badge.textContent = enabled ? (viewedTarget === 'cli' ? '仅用于本次 CLI 会话' : '仅用于 Antigravity 进程')
+      : viewedTarget === 'cli' ? '不注入代理' : '直连模式';
   }
   updatePortSelection();
 }
@@ -137,20 +141,21 @@ function updatePortSelection() {
       : valid ? `自定义 ${value}` : '待输入有效端口';
   }
   if (hint) {
-    if (!element('proxyToggle').checked) hint.textContent = '直连模式已开启。';
+    if (!element('proxyToggle').checked) hint.textContent = viewedTarget === 'cli' ? '本次 CLI 启动会清除继承的代理变量。' : '直连模式已开启。';
     else if (input.disabled) hint.textContent = '客户端结束运行后可更改端口。';
     else if (selectedName) hint.textContent = `${selectedName} 常用端口 · 也可输入自定义端口`;
     else hint.textContent = valid ? '自定义端口' : '请输入 1–65535 的整数';
   }
 }
 
-function targetLabel(target) { return target === 'ide' ? 'IDE 版' : '桌面版'; }
-function clientName(target = viewedTarget) { return currentTargets[target]?.name || (target === 'ide' ? 'Antigravity IDE' : 'Antigravity'); }
+function targetLabel(target) { return ({ hub: '桌面版', ide: 'IDE 版', cli: 'CLI 版' })[target] || '客户端'; }
+function clientName(target = viewedTarget) { return currentTargets[target]?.name || ({ hub: 'Antigravity', ide: 'Antigravity IDE', cli: 'Antigravity CLI' })[target] || 'Antigravity'; }
 function sessionInUse() { return ['running', 'preparing', 'launching', 'cleaning'].includes(phase); }
 function controllingTarget() { return (switching() && switchProgress?.target) || pendingLaunchTarget || sessionTarget; }
 function viewingOtherSession() { return (switching() || sessionInUse()) && controllingTarget() !== viewedTarget; }
 function targetMissing() { return currentTargets[viewedTarget]?.exists === false; }
 function switchBlockedReason() {
+  if (viewedTarget === 'cli' && element('cliDirectoryError').textContent) return '请先在工作台修正 CLI 工作目录。';
   if (targetMissing()) return `未检测到${targetLabel(viewedTarget)}，请先安装或设置路径。`;
   if (viewingOtherSession()) return `请先退出${targetLabel(controllingTarget())}，再切换${targetLabel(viewedTarget)}账号。`;
   if (['preparing', 'launching', 'cleaning'].includes(phase)) return '请等待客户端操作完成。';
@@ -158,7 +163,7 @@ function switchBlockedReason() {
 }
 
 function applicableEnhancements() {
-  return Object.keys(enhancementControls).filter(key => key !== 'enableI18n' || viewedTarget !== 'ide');
+  return viewedTarget === 'cli' ? [] : Object.keys(enhancementControls).filter(key => key !== 'enableI18n' || viewedTarget !== 'ide');
 }
 function updateEnhancementMonitorUi() {
   const keys = applicableEnhancements();
@@ -172,12 +177,29 @@ function updateEnhancementMonitorUi() {
   const count = keys.filter(key => enhancements[key]).length;
   master.checked = count === keys.length;
   master.indeterminate = count > 0 && !master.checked;
-  master.disabled = readOnly;
+  master.disabled = readOnly || keys.length === 0;
   master.title = `已开启 ${count} / ${keys.length} 项增强功能`;
   element('contextPreview').hidden = !enhancements.enableContextMonitor;
   element('quotaPreview').hidden = !enhancements.enableQuotaMonitor;
   element('emptyPreview').hidden = enhancements.enableContextMonitor || enhancements.enableQuotaMonitor;
-  element('dictCountBadge').textContent = viewedTarget === 'ide' ? '仅适用于桌面版' : `${dictEntries} 个词条`;
+  element('dictCountBadge').textContent = viewedTarget === 'ide' || viewedTarget === 'cli' ? '仅适用于桌面版' : `${dictEntries} 个词条`;
+  const cli = viewedTarget === 'cli';
+  element('enhanceCard').hidden = cli;
+  element('cliSettingsCard').hidden = !cli;
+  const cliToggle = element('cliStatusLineToggle');
+  const cliDir = element('cliWorkingDirectoryInput');
+  const cliClear = element('cliDirectoryClear');
+  const locked = switching() || sessionInUse() || directoryPickerOpen;
+  cliToggle.disabled = locked;
+  cliDir.disabled = locked;
+  cliClear.hidden = !cliDir.value;
+  cliClear.disabled = locked;
+  element('cliDirectoryBrowse').disabled = locked;
+  cliToggle.checked = enhancements.enableCliStatusLine;
+  element('cliPreview').hidden = !enhancements.enableCliStatusLine;
+  element('cliOff').hidden = enhancements.enableCliStatusLine;
+  element('ringGuide').hidden = cli;
+  element('cliGuide').hidden = !cli;
 }
 
 function renderPhase(next) {
@@ -187,7 +209,7 @@ function renderPhase(next) {
   const locked = sessionInUse() || switching();
   const other = viewingOtherSession();
   const button = element('launchBtn');
-  button.disabled = other || busy || switching();
+  button.disabled = other || busy || switching() || directoryPickerOpen;
   button.title = other ? `正在查看${targetLabel(viewedTarget)}设置` : next === 'running' ? '确认后重新启动客户端' : '';
   button.classList.toggle('busy', busy && !other);
   element('proxyToggle').disabled = locked;
@@ -239,15 +261,19 @@ function showPathModal(visible, customTitle, customDesc) {
     const input = element('customPathInput');
     const resetBtn = element('resetPathBtn');
     const errorTip = element('pathEditTip');
+    const browseBtn = element('browseExeBtn');
     const activeObj = currentTargets[viewedTarget] || {};
 
     if (titleEl) titleEl.textContent = customTitle || `未找到 ${clientName()}`;
-    if (descEl) descEl.textContent = customDesc || `请选择或输入 ${clientName()} 的安装路径。`;
+    if (descEl) descEl.textContent = customDesc || (viewedTarget === 'cli'
+      ? '请选择已安装的官方 CLI 可执行文件，或填写指向它的 agy 绝对路径。'
+      : `请选择或输入 ${clientName()} 的安装路径。`);
     if (input) {
       input.value = activeObj.appExe || '';
       input.focus();
     }
     if (resetBtn) resetBtn.style.display = activeObj.isCustom ? 'inline-flex' : 'none';
+    if (browseBtn) browseBtn.textContent = viewedTarget === 'cli' ? '选择 CLI' : '浏览';
     if (errorTip) errorTip.style.display = 'none';
   } else modalOpener?.focus();
 }
@@ -255,6 +281,7 @@ function showPathModal(visible, customTitle, customDesc) {
 function renderTargetsUi() {
   for (const button of document.querySelectorAll('[data-target]')) {
     const target = button.dataset.target;
+    button.hidden = target === 'cli' && !currentTargets.cli;
     const missing = currentTargets[target]?.exists === false;
     button.setAttribute('aria-pressed', String(target === viewedTarget));
     button.querySelector('small').hidden = !missing;
@@ -275,8 +302,8 @@ function renderTargetsUi() {
   const running = !other && phase === 'running';
   const badge = element('clientStatusBadge');
   badge.classList.toggle('active', running);
-  badge.querySelector('span').textContent = running ? (cdpSockets ? '增强已连接' : '运行中') : missing ? '未检测到' : '未运行';
-  badge.title = running && cdpError ? cdpError : `${targetLabel(viewedTarget)} · ${badge.querySelector('span').textContent}`;
+  badge.querySelector('span').textContent = running ? (cdpSockets && viewedTarget !== 'cli' ? '增强已连接' : '运行中') : missing ? '未检测到' : '未运行';
+  badge.title = running && cdpError && viewedTarget !== 'cli' ? cdpError : `${targetLabel(viewedTarget)} · ${badge.querySelector('span').textContent}`;
 }
 
 function renderAccounts(nextState = accountState) {
@@ -284,7 +311,8 @@ function renderAccounts(nextState = accountState) {
     accounts: Array.isArray(nextState?.accounts) ? nextState.accounts : [],
     currentByTarget: {
       hub: nextState?.currentByTarget?.hub || null,
-      ide: nextState?.currentByTarget?.ide || null
+      ide: nextState?.currentByTarget?.ide || null,
+      cli: nextState?.currentByTarget?.cli || null
     }
   };
   accountPanel.render({ ...accountState, target: viewedTarget, progress: switchProgress, locked: switching(), switchBlockedReason: switchBlockedReason() });
@@ -299,7 +327,10 @@ function renderStatus(status) {
     sessionTarget = status.activeTarget;
     if (!userSelectedTarget) viewedTarget = sessionTarget;
   }
-  if (status.targets) currentTargets = status.targets;
+  if (status.targets) {
+    currentTargets = status.targets;
+    if (!currentTargets.cli && viewedTarget === 'cli') viewedTarget = 'hub';
+  }
   if (status.dictEntries !== undefined) dictEntries = status.dictEntries;
   if (status.cdpSockets !== undefined) cdpSockets = status.cdpSockets;
   if (status.cdpError !== undefined) cdpError = status.cdpError;
@@ -310,12 +341,16 @@ function renderStatus(status) {
     element('proxyToggle').checked = status.enableProxy;
     updateProxyUi(status.enableProxy);
   }
+  if (status.cliWorkingDirectory !== undefined && !directoryDraft && !directorySave
+    && document.activeElement !== element('cliWorkingDirectoryInput')) {
+    element('cliWorkingDirectoryInput').value = status.cliWorkingDirectory || '';
+  }
   if (Number.isInteger(status.port) && !portDraft) {
     savedPort = status.port;
     element('proxyPortInput').value = String(savedPort);
     updatePortSelection();
   }
-  for (const key of Object.keys(enhancementControls)) {
+  for (const key of Object.keys(enhancements)) {
     if (status[key] !== undefined && !pendingEnhancements.has(key)) enhancements[key] = status[key];
   }
   renderPhase((pendingLaunchTarget && status.phase === 'idle') ? phase : status.phase || phase);
@@ -705,10 +740,12 @@ async function switchAccount(accountId) {
   const account = accountState.accounts.find(item => item.id === accountId);
   const target = viewedTarget;
   if (!account || switching() || switchBlockedReason() || accountState.currentByTarget[target] === accountId) return;
-  const targetName = target === 'ide' ? 'IDE 版' : '桌面版';
+  const targetName = targetLabel(target);
   const original = accountState.accounts.find(item => item.id === accountState.currentByTarget[target]);
   const source = original ? `从“${accountDisplayName(original)}”` : '';
-  const message = `${targetName}将${source}切换到“${account.email}”。正在运行的客户端将退出，随后使用新账号启动。请先保存工作。`;
+  const message = target === 'cli'
+    ? `CLI 将${source}切换到“${account.email}”。只重启 Antigravity++ 打开的 CLI。其他 CLI 会话可能共用登录文件，请先保存工作并退出这些会话。`
+    : `${targetName}将${source}切换到“${account.email}”。正在运行的客户端将退出，随后使用新账号启动。请先保存工作。`;
   if (!await requestAccountConfirmation({
     title: '确认切换账号',
     message,
@@ -721,10 +758,13 @@ async function switchAccount(accountId) {
   renderPhase(phase);
   renderAccounts();
   try {
+    if (target === 'cli') await confirmCliSettings();
     const result = await api.switchAccount({ accountId, target });
-    switchProgress = { ...switchProgress, target, accountId, state: 'done', launched: result.launched };
+    switchProgress = { ...switchProgress, target, accountId, state: 'done', launched: result.launched, emailVerified: result.emailVerified };
     renderAccounts(result.accounts);
-    showNotice(result.launched ? `${targetName}已启动，已核实登录账号为 ${account.email}。` : '已保存选择，请配置客户端路径后启动并确认登录。');
+    showNotice(result.launched
+      ? (result.emailVerified === false ? 'CLI 已登录，未返回邮箱，请在终端中核对账号。' : `${targetName}已启动，已核实登录账号为 ${account.email}。`)
+      : '已保存选择，请配置客户端路径后启动并确认登录。');
   } catch (error) {
     switchProgress = { ...switchProgress, state: 'failed', error: error.message };
     report(error);
@@ -806,6 +846,7 @@ async function launch() {
   sessionTarget = target;
   renderPhase('preparing');
   try {
+    if (target === 'cli') await confirmCliSettings();
     await persistProxy(target);
     renderPhase('launching');
     await api.launch(target);
@@ -826,6 +867,10 @@ function showProcessModal() {
   showPathModal(false);
   modalOpener = document.activeElement;
   element('processModalTitle').textContent = `重新启动 ${clientName()}？`;
+  element('processModalDesc').textContent = viewedTarget === 'cli'
+    ? '仅重启由 Antigravity++ 打开的 CLI 会话。请先保存工作，其他终端中的 CLI 将继续运行。'
+    : '重新启动会退出此客户端及其后台进程。请先保存正在进行的工作。';
+  element('processCleanBtn').textContent = viewedTarget === 'cli' ? '重启 CLI' : '清理并重新启动';
   element('processError').textContent = '';
   element('processModal').style.display = 'flex';
   element('processCancelBtn').focus();
@@ -921,11 +966,14 @@ async function browseTargetExe() {
   const btn = element('browseExeBtn');
   if (btn) btn.disabled = true;
   try {
-    const res = await api.browseExe(viewedTarget);
+    const res = viewedTarget === 'cli' ? await api.browseCliPath(false) : await api.browseExe(viewedTarget);
     if (res?.ok && res.path) {
+      const saved = viewedTarget === 'cli'
+        ? await api.setTargetPath({ target: 'cli', path: res.path })
+        : res;
       appendLog('SYSTEM', `已配置 ${clientName()} 路径: ${res.path}`, 'tag-proxy');
       showPathModal(false);
-      if (res.status) renderStatus(res.status);
+      if (saved.status) renderStatus(saved.status);
     }
   } catch (err) {
     report(err);
@@ -991,6 +1039,7 @@ document.addEventListener('click', event => {
   }
   const targetBtn = event.target.closest('[data-target]');
   if (targetBtn && !targetBtn.disabled) {
+    if (viewedTarget !== targetBtn.dataset.target) element('actionNotice').hidden = true;
     userSelectedTarget = true;
     viewedTarget = targetBtn.dataset.target;
     renderPhase(phase);
@@ -1112,6 +1161,56 @@ for (const id of ['proxyPortInput', 'proxyToggle']) {
     if (!element('proxyToggle').checked || validatePortInput(true)) persistProxy().catch(report);
   });
 }
+element('cliStatusLineToggle').addEventListener('change', event => saveEnhancements(['enableCliStatusLine'], event.target.checked));
+const directoryInput = element('cliWorkingDirectoryInput');
+function saveCliDirectory(directory) {
+  directoryInput.value = directory;
+  directoryDraft = true;
+  const saving = queueConfiguration({ cliWorkingDirectory: directory });
+  directorySave = saving;
+  saving.then(() => {
+    if (directorySave !== saving || directoryInput.value !== directory) return;
+    directoryDraft = false;
+    directoryInput.removeAttribute('aria-invalid');
+    element('cliDirectoryError').textContent = '';
+  }, error => {
+    if (directorySave !== saving || directoryInput.value !== directory) return;
+    directoryInput.setAttribute('aria-invalid', 'true');
+    element('cliDirectoryError').textContent = error.message;
+  }).finally(() => {
+    if (directorySave === saving) directorySave = null;
+    updateEnhancementMonitorUi();
+    renderAccounts();
+  });
+  updateEnhancementMonitorUi();
+}
+async function confirmCliSettings() {
+  if (directoryDraft && !directorySave) saveCliDirectory(directoryInput.value.trim());
+  await (directorySave || settingsQueue);
+  if (element('cliDirectoryError').textContent) throw new Error(element('cliDirectoryError').textContent);
+}
+directoryInput.addEventListener('input', () => {
+  directoryDraft = true;
+  element('cliDirectoryClear').hidden = !directoryInput.value;
+});
+directoryInput.addEventListener('change', () => saveCliDirectory(directoryInput.value.trim()));
+directoryInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter') directoryInput.blur();
+});
+element('cliDirectoryClear').addEventListener('click', () => saveCliDirectory(''));
+element('cliDirectoryBrowse').addEventListener('click', async () => {
+  directoryPickerOpen = true;
+  renderPhase(phase);
+  try {
+    const result = await api.browseCliPath(true);
+    if (result.path && viewedTarget === 'cli' && !sessionInUse() && !switching()) saveCliDirectory(result.path);
+  } catch (error) {
+    report(error);
+  } finally {
+    directoryPickerOpen = false;
+    renderPhase(phase);
+  }
+});
 function saveEnhancements(keys, enabled) {
   const patch = Object.fromEntries(keys.map(key => [key, enabled]));
   Object.assign(enhancements, patch);

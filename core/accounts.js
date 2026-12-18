@@ -89,7 +89,8 @@ function defaultIndex() {
     accounts: [],
     currentByTarget: {
       hub: null,
-      ide: null
+      ide: null,
+      cli: null
     }
   };
 }
@@ -118,7 +119,8 @@ function normalizeIndex(value) {
       .filter(account => account.email || account.id),
     currentByTarget: {
       hub: cleanString(index.currentByTarget?.hub) || null,
-      ide: cleanString(index.currentByTarget?.ide) || null
+      ide: cleanString(index.currentByTarget?.ide) || null,
+      cli: cleanString(index.currentByTarget?.cli) || null
     }
   };
   return normalized;
@@ -261,7 +263,7 @@ class AccountStore {
   setCurrent(accountId, target) {
     this.load();
     const account = this.get(accountId);
-    if (!['hub', 'ide'].includes(target)) throw new Error('不支持的账号目标');
+    if (!['hub', 'ide', 'cli'].includes(target)) throw new Error('不支持的账号目标');
     this.index.currentByTarget[target] = accountId;
     account.lastUsedAt = now();
     this.save();
@@ -270,7 +272,7 @@ class AccountStore {
 
   clearCurrent(target) {
     this.load();
-    if (!['hub', 'ide'].includes(target)) throw new Error('不支持的账号目标');
+    if (!['hub', 'ide', 'cli'].includes(target)) throw new Error('不支持的账号目标');
     this.index.currentByTarget[target] = null;
     this.save();
   }
@@ -282,7 +284,7 @@ class AccountStore {
 
   current(target) {
     this.load();
-    if (!['hub', 'ide'].includes(target)) throw new Error('不支持的账号目标');
+    if (!['hub', 'ide', 'cli'].includes(target)) throw new Error('不支持的账号目标');
     const accountId = this.index.currentByTarget[target];
     if (!accountId) return null;
     const account = this.index.accounts.find(item => item.id === accountId);

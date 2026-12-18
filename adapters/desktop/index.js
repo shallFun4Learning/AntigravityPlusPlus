@@ -1,18 +1,12 @@
-const fs = require('node:fs');
-const path = require('node:path');
-const os = require('node:os');
 const { stopTarget, canonicalTarget } = require('./process-control');
 const {
-  discoverDesktop,
-  discoverStandalone,
-  discoverIde,
   discoverAllTargets,
   resolveTarget,
   desktopRunning,
   detectRunningTarget
 } = require('./discovery');
 
-function createDesktopAdapter(testMode = false) {
+function createDesktopAdapter(testMode = false, { cliLauncher } = {}) {
   const defaultTarget = resolveTarget('auto');
   return {
     kind: 'desktop',
@@ -20,15 +14,26 @@ function createDesktopAdapter(testMode = false) {
     capabilities: defaultTarget.capabilities,
     discoverAllTargets: (settings = {}) => discoverAllTargets(settings),
     resolveTarget: (target = 'auto', settings = {}) => resolveTarget(target, settings),
-    detectRunningTarget: testMode ? async () => null : ((pref = 'auto', settings = {}) => detectRunningTarget(pref, settings)),
-    locate(target = 'hub', settings = {}) {
-      const resolved = target === 'ide'
-        ? discoverIde(settings.customIdePath)
-        : (target === 'auto' ? resolveTarget('auto', settings) : discoverStandalone(settings.customHubPath));
-      return { ...resolved, exists: fs.existsSync(resolved.appExe) };
+    detectRunningTarget: testMode ? async () => null : (async (pref = 'auto', settings = {}) => {
+      if ((pref === 'cli' || pref === 'auto') && cliLauncher?.running()) return resolveTarget('cli', settings);
+      return detectRunningTarget(pref, settings);
+    }),
+    locate: (target = 'hub', settings = {}) => resolveTarget(target, settings),
+    running: testMode ? async () => false : (target, settings) => (target?.id || target) === 'cli'
+      ? Boolean(cliLauncher?.running())
+      : desktopRunning(target, settings),
+    async checkCli(target, settings) {
+      if (testMode || !cliLauncher || target?.id !== 'cli') throw new Error('当前环境无法启动 CLI');
+      cliLauncher.ensureReady(settings);
+      await cliLauncher.verifyExecutable(target.appExe);
     },
-    running: testMode ? async () => false : desktopRunning,
-    stop: testMode ? async () => ({ ok: true }) : (target, options) => stopTarget(canonicalTarget(target), options)
+    launchCli: (target, settings) => {
+      if (testMode || !cliLauncher || target?.id !== 'cli') throw new Error('当前环境无法启动 CLI');
+      return cliLauncher.launch(target, settings);
+    },
+    stop: testMode ? async () => ({ ok: true }) : (target, options) => (target?.id || target) === 'cli'
+      ? cliLauncher?.stop(options)
+      : stopTarget(canonicalTarget(target), options)
   };
 }
 

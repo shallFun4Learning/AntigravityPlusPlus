@@ -38,7 +38,7 @@ class Session {
 
   async launch(requested) {
     if (this.closed) return { ok: false, error: 'Antigravity++ 正在退出' };
-    if (requested !== undefined && !['hub', 'ide'].includes(requested)) return { ok: false, error: '未知的客户端' };
+    if (requested !== undefined && !['hub', 'ide', 'cli'].includes(requested)) return { ok: false, error: '未知的客户端' };
     if (requested && this.activeTarget && this.activeTarget.id !== requested) {
       return { ok: false, error: '另一个客户端正在使用中', code: 'TARGET_CHANGED' };
     }
@@ -54,6 +54,18 @@ class Session {
       if (this.closed || generation !== this.generation) throw new Error('启动已取消');
       const settings = this.settings.get();
       this.activeTarget = target;
+      if (target.id === 'cli') {
+        this.change('launching');
+        const terminal = await this.desktop.launchCli(target, settings);
+        if (this.closed || generation !== this.generation) throw new Error('启动已取消');
+        this.child = terminal;
+        this.change('running');
+        this.monitorTarget(target);
+        const network = settings.enableProxy ? '本地代理 127.0.0.1:' + settings.port : '未注入代理';
+        this.events.log('SYSTEM', '已在终端启动 Antigravity CLI（' + network + '）', 'tag-proxy');
+        this.host.hide();
+        return { ok: true, target: target.id };
+      }
       if (target.profile && this.cdp) this.cdp.profile = target.profile;
       if (this.cdp) this.cdp.target = target.id;
       this.change('launching');
@@ -108,16 +120,28 @@ class Session {
     if (expectedTarget !== undefined && target.id !== expectedTarget) {
       return { ok: false, error: '客户端已改变，请重新选择要重启的版本', code: 'TARGET_CHANGED' };
     }
-    if (!target.exists) return { ok: false, error: '可执行文件不存在，请重新指定路径', code: 'TARGET_NOT_FOUND' };
+    if (!(target.id === 'cli' ? this.resolveTarget('cli') : target).exists) return { ok: false, error: '可执行文件不存在，请重新指定路径', code: 'TARGET_NOT_FOUND' };
     const generation = ++this.generation;
     this.change('cleaning');
+    if (target.id === 'cli') {
+      try {
+        await this.desktop.checkCli?.(this.resolveTarget('cli'), this.settings.get());
+        if (this.closed || generation !== this.generation) return { ok: false, error: '重启已取消' };
+      } catch (error) {
+        if (!this.closed) {
+          this.change(this.activeTarget ? 'running' : 'error');
+          if (this.activeTarget) this.monitorTarget(this.activeTarget);
+        }
+        return { ok: false, error: error.message, code: 'CLI_PRECHECK_FAILED' };
+      }
+    }
     // Detach the old child first: its exit must not reset a new launch's state.
     this.child = null;
     clearInterval(this.monitor);
     try {
       if (this.finishing) await this.finishing;
       this.change('cleaning');
-      await this.cdp.stop();
+      if (target.id !== 'cli') await this.cdp.stop();
       if (!this.desktop.stop) throw new Error('当前环境不支持进程清理');
       const result = await this.desktop.stop(target, { cancelled: () => this.closed || generation !== this.generation });
       if (!result?.ok) throw new Error('仍有进程未退出，已停止重新启动，请检查权限或稍后重试');
@@ -153,7 +177,7 @@ class Session {
     clearInterval(this.monitor);
     try {
       if (this.finishing) await this.finishing;
-      await this.cdp.stop();
+      if (target.id !== 'cli') await this.cdp.stop();
       if (!this.desktop.stop) throw new Error('当前环境不支持进程清理');
       const result = await this.desktop.stop(target, {
         cancelled: () => this.closed || generation !== this.generation
@@ -184,14 +208,19 @@ class Session {
     }
     if (!runningTarget || this.closed || this.phase !== 'idle') return;
     this.activeTarget = runningTarget;
-    if (runningTarget.profile && this.cdp) this.cdp.profile = runningTarget.profile;
-    if (this.cdp) this.cdp.target = runningTarget.id;
-    this.onStart({ target: runningTarget, pid: null });
-    this.change('running');
-    if (runningTarget.capabilities?.cdp !== false) {
-      this.cdp.start();
+    if (runningTarget.id !== 'cli') {
+      if (runningTarget.profile && this.cdp) this.cdp.profile = runningTarget.profile;
+      if (this.cdp) this.cdp.target = runningTarget.id;
+      this.onStart({ target: runningTarget, pid: null });
     }
+    this.change('running');
+    if (runningTarget.capabilities?.cdp !== false) this.cdp.start();
     this.events.log('SYSTEM', `已连接现有 ${runningTarget.name} 实例`, 'tag-proxy');
+    this.monitorTarget(runningTarget);
+  }
+
+  monitorTarget(runningTarget) {
+    clearInterval(this.monitor);
     const monitorGeneration = this.generation;
     this.monitor = setInterval(async () => {
       if (this.monitoring || this.closed) return;
@@ -200,7 +229,7 @@ class Session {
         const running = await this.desktop.running(runningTarget);
         if (monitorGeneration === this.generation && !this.closed && !running) await this.finish(`${runningTarget.name} 已关闭`);
       } finally { this.monitoring = false; }
-    }, 3000);
+    }, runningTarget.id === 'cli' ? 1500 : 3000);
     this.monitor.unref();
   }
 
@@ -208,7 +237,7 @@ class Session {
     if (this.finishing) return this.finishing;
     this.finishing = (async () => {
       clearInterval(this.monitor);
-      await this.cdp.stop();
+      if (this.activeTarget?.id !== 'cli') await this.cdp.stop();
       this.child = null;
       this.activeTarget = null;
       this.change('idle');

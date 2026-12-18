@@ -12,10 +12,11 @@ const { Updater } = require('../features/updater');
 const { CdpHub } = require('../adapters/desktop/cdp');
 const { rendererSource } = require('../adapters/desktop/renderer');
 const { createDesktopAdapter } = require('../adapters/desktop');
+const { createCliLauncher, validateWorkingDirectory } = require('../features/cli-launcher');
+const { createCliAccounts } = require('../features/cli-accounts');
 const { createHost } = require('./host');
 const { createApi } = require('./api');
 const { LanguageService } = require('../adapters/desktop/language-service');
-const { readCurrentCredentials } = require('../features/antigravity-credentials');
 const { ContextMonitor } = require('../features/context-monitor');
 const { ConversationDbContext } = require('../features/conversation-db-context');
 const { TranscriptContext } = require('../features/transcript-context');
@@ -44,7 +45,9 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
   const networkFetch = typeof fetchImpl === 'function'
     ? fetchImpl
     : createProxyFetch({ settings });
-  const desktop = createDesktopAdapter(testMode);
+  const cliLauncher = createCliLauncher(dataDir);
+  const cliAccounts = !testMode && process.platform === 'darwin' ? createCliAccounts(cliLauncher) : null;
+  const desktop = createDesktopAdapter(testMode, { cliLauncher });
   let dictionary = loadDictionary(rootDir, dataDir);
   const host = createHost({ native, testMode, events });
   const languageService = new LanguageService({ profile: desktop.profile });
@@ -117,7 +120,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       const allTargets = desktop.discoverAllTargets ? desktop.discoverAllTargets(currentSettings) : {};
       const active = session.activeTarget || (desktop.resolveTarget ? desktop.resolveTarget(currentSettings.targetApp, currentSettings) : { id: 'hub', name: 'Antigravity' });
       const bothInstalled = Boolean(allTargets.hub?.exists && allTargets.ide?.exists);
-      const accounts = accountManager?.list() || { accounts: [], currentByTarget: { hub: null, ide: null } };
+      const accounts = accountManager?.list() || { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } };
       return {
         ...currentSettings, ...session.snapshot(), ...cdp.status, ...updater.currentState(),
         dictEntries: Object.keys(dictionary).length,
@@ -138,9 +141,18 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       events.publish({ dictEntries: count });
       return { ok: true, dictEntries: count };
     },
-    async configure(input) {
+    async configure(input, { switching = false } = {}) {
       const previous = settings.get();
+      if (!switching && accountManager?.switchStatus?.state === 'working') throw new Error('正在切换账号，请稍候');
       assertLaunchSettingsMutable(input, previous, session.phase);
+      if (input.targetApp === 'cli' && process.platform !== 'darwin') throw new Error('CLI 暂仅支持 macOS');
+      if (typeof input.cliWorkingDirectory === 'string' && input.cliWorkingDirectory.trim()) {
+        validateWorkingDirectory(input.cliWorkingDirectory.trim());
+      }
+      if (typeof input.customCliPath === 'string' && input.customCliPath.trim() && !testMode) {
+        await cliLauncher.verifyExecutable(input.customCliPath.trim());
+        assertLaunchSettingsMutable(input, settings.get(), session.phase);
+      }
       const next = settings.update(input);
       const contextChanged = next.enableContextMonitor !== previous.enableContextMonitor;
       const quotaChanged = next.enableQuotaMonitor !== previous.enableQuotaMonitor;
@@ -164,6 +176,14 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       }
       if (input.customIdePath !== undefined && input.customIdePath !== previous.customIdePath) {
         events.log('SYSTEM', next.customIdePath ? `已更新 IDE 路径: ${next.customIdePath}` : '已恢复 IDE 默认检测路径', 'tag-proxy');
+        events.publish(app.status());
+      }
+      if (input.customCliPath !== undefined && input.customCliPath !== previous.customCliPath) {
+        events.log('SYSTEM', next.customCliPath ? `已更新 CLI 路径: ${next.customCliPath}` : '已恢复 CLI 默认检测路径', 'tag-proxy');
+        events.publish(app.status());
+      }
+      if (input.cliWorkingDirectory !== undefined && input.cliWorkingDirectory !== previous.cliWorkingDirectory) {
+        events.log('SYSTEM', next.cliWorkingDirectory ? `已更新 CLI 工作目录: ${next.cliWorkingDirectory}` : 'CLI 使用默认工作目录', 'tag-proxy');
         events.publish(app.status());
       }
       return next;
@@ -198,8 +218,8 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
     desktop,
     session,
     events,
-    configure: input => app.configure(input),
-    credentialReader: readCurrentCredentials,
+    configure: input => app.configure(input, { switching: true }),
+    cliAccounts,
     identityReader: input => readCurrentIdentity(input, input.signal ? languageService : undefined),
     resolveOAuthClient: resolveAccountClient,
     fetchImpl: networkFetch

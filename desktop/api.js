@@ -1,6 +1,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isExecutable } = require('../adapters/desktop/discovery');
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp', '.jpg': 'image/jpeg' };
 function json(response, value, status = 200) {
@@ -130,9 +131,15 @@ function createApi(app) {
         await app.configure(data);
         return json(response, { ok: true, settings: app.settings.get() });
       }
+      if (method === 'POST' && route === '/api/browse-cli-path') {
+        const { folder } = await readBody(request);
+        const selected = await app.host.browseCliPath(folder === true);
+        return json(response, { ok: true, path: selected, canceled: !selected });
+      }
       if (method === 'POST' && route === '/api/browse-exe') {
         const data = await readBody(request);
         const target = data.target || 'hub';
+        if (!['ide', 'hub'].includes(target)) throw new Error('未知的桌面客户端');
         const title = target === 'ide'
           ? '选择 Antigravity IDE 可执行文件 (Antigravity IDE.exe)'
           : '选择 Antigravity 桌面版可执行文件 (Antigravity.exe)';
@@ -142,29 +149,35 @@ function createApi(app) {
           await app.configure({ [field]: selected });
           return json(response, { ok: true, path: selected, settings: app.settings.get(), status: app.status() });
         }
-        return json(response, { ok: false, canceled: true });
+        return json(response, { ok: true, canceled: true });
       }
       if (method === 'POST' && route === '/api/set-target-path') {
         const data = await readBody(request);
         const target = data.target || 'hub';
         const targetPath = (data.path || '').trim();
-        const field = target === 'ide' ? 'customIdePath' : 'customHubPath';
+        if (!['ide', 'hub', 'cli'].includes(target)) throw new Error('未知的客户端');
+        if (target === 'cli' && targetPath && !isExecutable(targetPath)) {
+          throw new Error('请填写已安装的 CLI 可执行文件的绝对路径。');
+        }
+        const field = target === 'cli' ? 'customCliPath' : target === 'ide' ? 'customIdePath' : 'customHubPath';
         if (!targetPath) {
           await app.configure({ [field]: '' });
           return json(response, { ok: true, path: '', settings: app.settings.get(), status: app.status() });
         }
-        if (!fs.existsSync(targetPath)) {
+        if (!fs.existsSync(targetPath) || !fs.statSync(targetPath).isFile()) {
           return json(response, { ok: false, error: '指定的文件路径不存在，请检查后重试' }, 400);
         }
         await app.configure({ [field]: targetPath });
         return json(response, { ok: true, path: targetPath, settings: app.settings.get(), status: app.status() });
       }
       if (method === 'POST' && route === '/api/launch') {
+        if (app.accountManager.switchStatus?.state === 'working') throw new Error('正在切换账号，请稍候');
         const { target } = await readBody(request);
         const result = await app.session.launch(target);
         return json(response, result, result.ok ? 200 : 409);
       }
       if (method === 'POST' && route === '/api/clean-and-launch') {
+        if (app.accountManager.switchStatus?.state === 'working') throw new Error('正在切换账号，请稍候');
         const { target } = await readBody(request);
         const result = await app.session.cleanAndLaunch(target);
         return json(response, result, result.ok ? 200 : 409);

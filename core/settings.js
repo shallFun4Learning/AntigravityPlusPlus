@@ -9,7 +9,10 @@ const DEFAULTS = Object.freeze({
   accountRiskAcknowledged: false,
   targetApp: 'auto',
   customHubPath: '',
-  customIdePath: ''
+  customIdePath: '',
+  customCliPath: '',
+  cliWorkingDirectory: '',
+  enableCliStatusLine: true
 });
 
 function normalizeSettings(input = {}, previous = DEFAULTS) {
@@ -20,17 +23,17 @@ function normalizeSettings(input = {}, previous = DEFAULTS) {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('代理端口必须是 1–65535 的整数');
     result.port = port;
   }
-  for (const key of ['enableI18n', 'enableContextMonitor', 'enableQuotaMonitor', 'enableProxy', 'accountRiskAcknowledged']) {
+  for (const key of ['enableI18n', 'enableContextMonitor', 'enableQuotaMonitor', 'enableProxy', 'enableCliStatusLine', 'accountRiskAcknowledged']) {
     if (input[key] !== undefined) {
       if (typeof input[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`);
       result[key] = input[key];
     }
   }
   if (input.targetApp !== undefined) {
-    if (!['auto', 'hub', 'ide'].includes(input.targetApp)) throw new Error('启动目标必须是 auto、hub 或 ide');
+    if (!['auto', 'hub', 'ide', 'cli'].includes(input.targetApp)) throw new Error('启动目标必须是 auto、hub、ide 或 cli');
     result.targetApp = input.targetApp;
   }
-  for (const key of ['customHubPath', 'customIdePath']) {
+  for (const key of ['customHubPath', 'customIdePath', 'customCliPath', 'cliWorkingDirectory']) {
     if (input[key] !== undefined) {
       if (typeof input[key] !== 'string') throw new Error(`${key} 必须是字符串`);
       result[key] = input[key].trim();
@@ -68,6 +71,9 @@ function assertLaunchSettingsMutable(input, previous, phase) {
   }
   if (input.targetApp !== undefined && input.targetApp !== previous.targetApp) {
     throw new Error('启动目标将在 AG 退出后才能修改');
+  }
+  for (const key of ['customCliPath', 'cliWorkingDirectory', 'enableCliStatusLine']) {
+    if (input[key] !== undefined && input[key] !== previous[key]) throw new Error('请在客户端退出后修改 CLI 设置');
   }
   if (input.customHubPath !== undefined && input.customHubPath !== previous.customHubPath) {
     throw new Error('桌面版路径将在 AG 退出后才能修改');

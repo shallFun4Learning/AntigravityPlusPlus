@@ -13,9 +13,9 @@
 
 [English](README.en.md) · [中文](README.md)
 
-Antigravity++ is an independent launcher for Antigravity desktop and IDE clients. Manage multiple accounts, import an existing local login, and switch accounts from one panel. Quota rings inside the Antigravity composer show the active model's remaining quota and reset times.
+Antigravity++ is an independent launcher for the Antigravity desktop app, IDE, and macOS CLI. Manage accounts and a local proxy from one panel. Check usage in the desktop and IDE composer rings or in the CLI status line.
 
-It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.7**.
+It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.8**.
 
 ## Features
 
@@ -29,7 +29,7 @@ Account management is for **one-click switching between authorized accounts** in
 - **Add through browser login**: generate a Google authorization link with open and copy actions. A local callback identifies the email and saves the account automatically.
 - **Complete login manually**: paste the full callback URL when automatic completion does not work. An advanced credential entry form is also available.
 - **Account verification** checks the signed-in email after the selected client restarts. If verification fails, check the account in Antigravity and sign in again if needed.
-- **Separate current-account selections**: track the desktop client and IDE independently, refresh access credentials, and remove local account records.
+- **Separate account selections** let you track verified accounts for the desktop app, IDE, and macOS CLI independently. You can refresh access credentials and remove local account records.
 - **Encrypted local storage**: keep the account index locally and encrypt credentials with AES-256-GCM using a separate local key.
 
 > **Account risk notice**
@@ -52,12 +52,22 @@ Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) o
 
 ### Launching and local proxy
 
-- Supports Antigravity desktop and IDE clients, with automatic installation discovery and custom paths.
+- Supports Antigravity desktop, IDE and macOS CLI clients, with automatic discovery of existing installations and custom paths.
 - The checkmark in the client selector shows which version you are viewing. You can browse IDE settings even if the IDE is missing. A notice explains its status, and viewing its settings leaves a running desktop session alone.
 - Connects to your own local proxy on a per-process basis without TUN, with common port presets and custom port input.
 - Clearly displays the selected port and validates the 1–65535 range. Direct connections are also supported.
 - Offers a cleanup and restart action for process conflicts or leftover background processes.
 - Supports Windows and macOS; macOS packages are currently validated through a beta workflow.
+
+### macOS Antigravity CLI
+
+1. Select **CLI 版** at the top of the workspace. The launcher looks for an existing `agy` first and also recognizes the official CLI installed by T3 Code. If discovery fails, choose a Google-signed CLI executable or a symlink to it under “网络设置 → 设置路径”. The launcher does not download, copy, or update the CLI.
+2. Pick a **working directory** or leave it blank to use the launcher's dedicated workspace. Set the proxy and click “启动 Antigravity CLI” to open a new macOS Terminal session. Turning the proxy off clears inherited proxy variables for that CLI process. System settings stay unchanged.
+3. Enable **终端状态栏** for the model, context used, and remaining five-hour and weekly quota. `↻` shows the time to reset. Only data reported by the CLI appears. Missing values remain unknown. The launcher uses a [session-only setting](https://antigravity.google/docs/cli/reference/) for the [status line](https://antigravity.google/docs/cli/statusline/). Turning it off keeps your original CLI settings. The script does not save its input.
+
+**Save your work before switching accounts.** Only CLI sessions started by Antigravity++ can be restarted by the launcher. Close other CLI sessions first if they share the login file. Antigravity++ leaves T3 Code settings, accounts, and processes alone.
+
+CLI account management uses file-based sign-in at `~/.gemini/antigravity-cli/antigravity-oauth-token`. If you only have a Keychain login, launch the CLI here, sign in with Google in Terminal, then choose “导入当前登录”. Before switching, the launcher runs [`login --status`](https://antigravity.google/docs/install/) in a temporary home directory. If this check fails, the current session stays open. After launch, only a matching email reported by the CLI gets a verified badge. If the CLI only reports that you are signed in, check the account in Terminal.
 
 ### Reversible interface enhancements
 
@@ -68,12 +78,12 @@ Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) o
 
 ## Account management quick start
 
-1. Select the desktop or IDE client in the workspace header, then open “账号管理” in the sidebar. Use “导入当前登录” to import an existing local login.
+1. Select the desktop, IDE, or CLI client in the workspace header, then open “账号管理” in the sidebar. Use “导入当前登录” to import an existing local login.
 2. To add another account, select “添加账号”, then open or copy the generated link and complete Google authorization. The account is saved automatically after login.
 3. If it is not saved automatically, paste the full callback URL from the browser's address bar into the manual completion field and select “回填登录结果”. **Copy the URL shown after a successful login.**
 4. Select or search for an account on the left and check its email and target client on the right. Save your work, choose “切换并重启”, and confirm. The details pane shows progress or the reason for failure. The current account badge moves when the switch succeeds.
 
-After the client restarts, the launcher checks the signed-in email twice, two seconds apart. If it cannot confirm the login, check Antigravity. If the sign-in page reappears, sign in there, complete authorization, then return to account management and choose “导入当前登录”.
+After the desktop app or IDE restarts, the launcher checks the signed-in email twice, two seconds apart. If it cannot confirm the login, check Antigravity. If the sign-in page reappears, sign in there, complete authorization, then return to account management and choose “导入当前登录”.
 
 Browser login and token refresh use the launcher's current proxy settings. By default, OAuth client configuration is read from the local Antigravity installation without writing its values to this repository; install the client and verify its path first. Advanced deployments can supply their own OAuth client through `ANTIGRAVITY_OAUTH_CLIENT_ID` and `ANTIGRAVITY_OAUTH_CLIENT_SECRET`.
 
@@ -145,7 +155,7 @@ The update manifest is stored in `update-manifest.json`. By default, it reads ve
 
 GitHub Actions verifies JavaScript modules, runs the full test suite, executes browser regression tests, and builds the Tauri application. A Release with complete application packages and SHA-256 checksums is published only after Windows x64, macOS Apple Silicon, and macOS Intel all succeed. A failure on any platform stops publication.
 
-- A push to `main` publishes a preview such as `v0.1.7-preview.<run-number>`, using the version from `package.json`.
+- A push to `main` publishes a preview such as `v0.1.8-preview.<run-number>`, using the version from `package.json`.
 - A manual workflow run on `main` also builds and publishes a preview.
 - A `v<version>` tag publishes the corresponding version. Versions with suffixes such as `beta` remain prereleases. The tag must match the versions in `package.json`, `package-lock.json`, the Tauri configuration, and Cargo.
 

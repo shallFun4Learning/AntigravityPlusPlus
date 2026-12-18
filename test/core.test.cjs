@@ -85,7 +85,7 @@ test('Settings validate values and lock port only while running', () => {
   assert.throws(() => normalizeSettings({ enableProxy: 'true' }));
   assert.throws(() => normalizeSettings({ accountRiskAcknowledged: 'true' }));
   const normalized = normalizeSettings({ port: 7897, enableI18n: false, enableContextMonitor: true });
-  assert.deepEqual(normalized, { port: 7897, enableI18n: false, enableContextMonitor: true, enableQuotaMonitor: true, enableProxy: true, accountRiskAcknowledged: false, targetApp: 'auto', customHubPath: '', customIdePath: '' });
+  assert.deepEqual(normalized, { port: 7897, enableI18n: false, enableContextMonitor: true, enableQuotaMonitor: true, enableProxy: true, accountRiskAcknowledged: false, targetApp: 'auto', customHubPath: '', customIdePath: '', customCliPath: '', cliWorkingDirectory: '', enableCliStatusLine: true });
   assert.throws(() => normalizeSettings({ customHubPath: 123 }));
   assert.throws(() => normalizeSettings({ customIdePath: true }));
   assert.throws(() => assertLaunchSettingsMutable({ customHubPath: 'D:\\custom' }, normalized, 'running'));

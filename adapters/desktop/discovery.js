@@ -56,6 +56,52 @@ function resolveDarwinBundle(candidate, defaultExeName) {
   return { appDir: candidate, appExe: path.join(candidate, 'Contents/MacOS', executable) };
 }
 
+function isExecutable(file) {
+  if (!file || !path.isAbsolute(file)) return false;
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch { return false; }
+}
+
+// T3 Code selects a version by releaseId. Never scan inactive installs or change the pointer.
+function activeT3Cli(home, arch) {
+  const root = path.join(home, '.t3', 'tools', 'antigravity-acp', 'darwin-' + arch);
+  try {
+    const pointer = path.join(root, 'active.json');
+    const stat = fs.lstatSync(pointer);
+    if (!stat.isFile() || stat.size > 65536) return null;
+    const { releaseId } = JSON.parse(fs.readFileSync(pointer, 'utf8'));
+    if (typeof releaseId === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(releaseId)) {
+      return path.join(root, 'versions', releaseId, 'antigravity');
+    }
+  } catch { /* No active T3 Code installation. */ }
+  return null;
+}
+
+function discoverCli(customPath = '', {
+  home = os.homedir(), platform = process.platform, arch = process.arch, env = process.env,
+  systemDirs = ['/opt/homebrew/bin', '/usr/local/bin']
+} = {}) {
+  const supported = platform === 'darwin';
+  const explicit = customPath || env.EASYAG_CLI_EXE;
+  const standard = path.join(home, '.local', 'bin', 'agy');
+  const paths = [
+    standard, path.join(home, '.agy', 'bin', 'agy'),
+    path.join(home, 'Library', 'Application Support', 'Antigravity', 'bin', 'agy'),
+    ...[...systemDirs, ...(env.PATH || '').split(':')].filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, 'agy'))
+  ];
+  const installed = explicit || (supported && paths.find(isExecutable));
+  const fallback = !installed && supported && activeT3Cli(home, arch);
+  const appExe = installed || (isExecutable(fallback) && fallback) || standard;
+  const exists = supported && isExecutable(appExe);
+  return {
+    id: 'cli', name: 'Antigravity CLI', label: 'CLI 版', fullName: 'Antigravity CLI',
+    appDir: path.dirname(appExe), appExe, exists, isCustom: Boolean(customPath),
+    capabilities: { cdp: false, metrics: false, i18n: false, cli: true, statusLine: true }
+  };
+}
+
 function discoverStandalone(customPath = '') {
   const profile = process.platform === 'darwin'
     ? path.join(os.homedir(), 'Library/Application Support/Antigravity')
@@ -207,6 +253,7 @@ function discoverIde(customPath = '') {
 }
 
 function discoverDesktop(target = 'hub', settings = {}) {
+  if (target === 'cli') return discoverCli(settings.customCliPath);
   const custom = target === 'ide' ? settings.customIdePath : settings.customHubPath;
   return target === 'ide' ? discoverIde(custom) : discoverStandalone(custom);
 }
@@ -214,17 +261,18 @@ function discoverDesktop(target = 'hub', settings = {}) {
 function discoverAllTargets(settings = {}) {
   return {
     hub: discoverStandalone(settings?.customHubPath),
-    ide: discoverIde(settings?.customIdePath)
+    ide: discoverIde(settings?.customIdePath),
+    ...(process.platform === 'darwin' ? { cli: discoverCli(settings?.customCliPath) } : {})
   };
 }
 
 function resolveTarget(preference = 'auto', settings = {}) {
+  if (['hub', 'ide', 'cli'].includes(preference)) return discoverDesktop(preference, settings);
   const targets = discoverAllTargets(settings);
-  if (preference === 'ide') return targets.ide;
-  if (preference === 'hub') return targets.hub;
   // 'auto'
   if (targets.hub.exists && !targets.ide.exists) return targets.hub;
   if (targets.ide.exists && !targets.hub.exists) return targets.ide;
+  if (targets.cli?.exists && !targets.hub.exists && !targets.ide.exists) return targets.cli;
   return targets.hub;
 }
 
@@ -232,6 +280,7 @@ async function desktopRunning(target = 'hub', settings = {}, { list = listTarget
   const targetInfo = target && typeof target === 'object'
     ? target
     : discoverDesktop(target, settings);
+  if (targetInfo.id === 'cli') return false; // Managed only through the private terminal helper.
   try {
     // Match the installed executable instead of using `pgrep -f`: the manager
     // itself also contains "Antigravity" in its bundle path.
@@ -246,6 +295,7 @@ async function desktopRunning(target = 'hub', settings = {}, { list = listTarget
 }
 
 async function detectRunningTarget(preferred = 'auto', settings = {}) {
+  if (preferred === 'cli') return null;
   const targets = discoverAllTargets(settings);
   if (preferred === 'ide') {
     if (await desktopRunning(targets.ide, settings)) return targets.ide;
@@ -262,6 +312,8 @@ async function detectRunningTarget(preferred = 'auto', settings = {}) {
 
 module.exports = {
   normalizePath,
+  discoverCli,
+  isExecutable,
   discoverStandalone,
   discoverIde,
   discoverDesktop,

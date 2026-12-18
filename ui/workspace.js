@@ -9,9 +9,9 @@ export function openView(view) {
     else button.removeAttribute('aria-current');
   }
   const home = element('homeSettings');
-  if (view === 'home') home.append(element('networkCard'), element('enhanceCard'));
+  if (view === 'home') home.append(element('networkCard'), element('enhanceCard'), element('cliSettingsCard'));
   if (view === 'network') element('networkSlot').append(element('networkCard'));
-  if (view === 'enhance') element('enhanceSlot').append(element('enhanceCard'));
+  if (view === 'enhance') element('enhanceSlot').append(element('enhanceCard'), element('cliSettingsCard'));
   element('pageTitle').textContent = pageTitles[view];
   element('workspace').scrollTop = 0;
   element('pageTitle').focus({ preventScroll: true });
@@ -76,7 +76,7 @@ export function createAccountPanel({ onSwitch, onRefresh, onDelete }) {
     const { accounts, currentByTarget, target, progress, locked, switchBlockedReason } = state;
     const currentId = currentByTarget[target];
     const current = accounts.find(account => account.id === currentId);
-    const targetName = target === 'ide' ? 'IDE 版' : '桌面版';
+    const targetName = ({ hub: '桌面版', ide: 'IDE 版', cli: 'CLI 版' })[target] || '客户端';
     element('sessionAccount').textContent = current ? accountDisplayName(current) : '尚未指定账号';
     element('accountCurrentSummary').textContent = current ? `${targetName} · ${current.email}` : `${targetName} · 可在账号管理中选择登录身份`;
     element('accountCount').textContent = accounts.length;
@@ -132,7 +132,9 @@ export function createAccountPanel({ onSwitch, onRefresh, onDelete }) {
       const switchButton = element('switchAccountBtn');
       switchButton.disabled = locked || isCurrent || Boolean(selected.disabled) || Boolean(switchBlockedReason);
       switchButton.textContent = isCurrent ? '当前使用中' : '切换并重启';
-      element('switchHint').textContent = switchBlockedReason || (isCurrent ? `此账号已用于${targetName}。` : `确认后将重新启动${targetName}，请先保存工作。`);
+      element('switchHint').textContent = switchBlockedReason || (isCurrent ? `此账号已用于${targetName}。`
+        : target === 'cli' ? '仅重启本启动器打开的 CLI。其他 CLI 会话可能共用登录文件，请先保存工作。'
+          : `确认后将重新启动${targetName}，请先保存工作。`);
       element('switchSteps').hidden = isCurrent || Boolean(switchBlockedReason);
       const activeStage = progress?.target === target && progress.accountId === selectedId && progress.state === 'working' ? progress.stage : null;
       for (const step of element('switchSteps').children) {
@@ -151,7 +153,9 @@ export function createAccountPanel({ onSwitch, onRefresh, onDelete }) {
       let text = progress.stage === 'verifying' ? '正在核对登录账号并确认登录状态…' : `正在${stage}…`;
       if (progress.state === 'failed') text = `${stage}失败。${progress.error}`;
       if (progress.state === 'done') text = progress.launched ? `${targetName}已启动，登录账号已核实` : '已保存选择，请配置客户端路径后启动并确认登录';
-      feedback.dataset.state = progress.state;
+      const needsCheck = progress.state === 'done' && progress.emailVerified === false;
+      if (needsCheck) text = 'CLI 已登录，未返回邮箱，请在终端中核对账号。';
+      feedback.dataset.state = needsCheck ? 'unverified' : progress.state;
       if (feedback.textContent !== prefix + text) feedback.textContent = prefix + text;
     }
   }

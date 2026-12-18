@@ -42,7 +42,7 @@
     <div class="side-foot">
       <button id="themeToggleBtn" data-action="toggle-theme" aria-label="切换外观"><svg class="icon"><use href="#ic-theme"/></svg><span id="themeToggleText">切换外观</span></button>
       <button id="updateBtn" data-action="check-update" title="检查更新"><svg class="icon"><use href="#ic-update"/></svg><span id="updateActionText">检查更新</span></button>
-      <small id="versionBadge">v0.1.7</small>
+      <small id="versionBadge">v0.1.8</small>
     </div>
   </aside>
   <main>
@@ -52,6 +52,7 @@
         <div id="targetSwitcher" class="target-switcher" role="group" aria-label="查看客户端设置">
           <button data-target="hub" id="targetHubBtn" aria-pressed="true"><i class="target-mark" aria-hidden="true"></i>桌面版<small hidden>未检测到</small></button>
           <button data-target="ide" id="targetIdeBtn" aria-pressed="false"><i class="target-mark" aria-hidden="true"></i>IDE 版<small hidden>未检测到</small></button>
+          <button data-target="cli" id="targetCliBtn" aria-pressed="false" hidden><i class="target-mark" aria-hidden="true"></i>CLI 版<small hidden>未检测到</small></button>
         </div>
         <button class="primary launch-btn" id="launchBtn" data-action="launch" disabled><span id="launchIcon" aria-hidden="true">▷</span><span id="launchText">连接启动器…</span></button>
       </div>
@@ -98,6 +99,23 @@
             <div class="setting-row"><label for="quotaMonitorToggle">AG 内模型用量</label><label class="switch"><input type="checkbox" id="quotaMonitorToggle" aria-label="AG 内模型用量"><span class="slider"></span></label></div>
             <div class="ring-preview"><small>AG 输入区示例</small><span id="contextPreview"><i class="ring context"></i>上下文</span><span id="quotaPreview"><i class="ring quota"></i>额度</span><small id="emptyPreview" hidden>圆环已关闭</small></div>
           </section>
+          <section class="card settings-card cli-settings-card" id="cliSettingsCard" aria-labelledby="cliHeading" hidden>
+            <div class="card-head">
+              <span class="tile"><svg class="icon"><use href="#ic-log"/></svg></span>
+              <div><h2 id="cliHeading">终端状态栏</h2><p class="muted">仅对本次启动的 CLI 生效</p></div>
+              <label class="switch"><input type="checkbox" id="cliStatusLineToggle" aria-label="终端状态栏"><span class="slider"></span></label>
+            </div>
+            <div class="cli-preview" id="cliPreview"><small>示例</small><code>Gemini <span>上下文 24%</span> <b>5h 86% · 周 62%</b></code></div>
+            <p class="hint cli-off" id="cliOff" hidden>沿用 CLI 自身的状态栏设置。</p>
+            <label class="field-heading" for="cliWorkingDirectoryInput">工作目录</label>
+            <div class="port-input-row cli-directory-row">
+              <input id="cliWorkingDirectoryInput" type="text" placeholder="默认工作目录" aria-describedby="cliDirectoryHint cliDirectoryError" autocomplete="off" spellcheck="false">
+              <button class="text-button" id="cliDirectoryClear" type="button" title="恢复默认工作目录" aria-label="清除工作目录" hidden>×</button>
+              <button class="secondary" id="cliDirectoryBrowse" type="button">选择目录</button>
+            </div>
+            <p class="hint" id="cliDirectoryHint">指定项目目录，留空时使用启动器的专用目录。</p>
+            <p class="error-text" id="cliDirectoryError" role="alert"></p>
+          </section>
         </div>
         <section class="card activity-card">
           <div class="card-head"><h2>最近活动</h2><button class="text-button push" data-view="logs">全部日志 <span aria-hidden="true">›</span></button></div>
@@ -138,7 +156,8 @@
       </section>
       <section data-page="enhance" aria-label="界面增强" hidden>
         <div id="enhanceSlot"></div>
-        <div class="card info-card"><h2>在 Antigravity 中查看圆环</h2><p>绿色圆环的上弧表示 5 小时剩余额度，下弧表示周剩余额度。中间数字显示较低的剩余百分比。悬停查看两项读数，点击查看重置时间。</p></div>
+        <div class="card info-card" id="ringGuide"><h2>在 Antigravity 中查看圆环</h2><p>绿色圆环的上弧表示 5 小时剩余额度，下弧表示周剩余额度。中间数字显示较低的剩余百分比。悬停查看两项读数，点击查看重置时间。</p></div>
+        <div class="card info-card" id="cliGuide" hidden><h2>在终端查看用量</h2><p>上下文显示已用比例。5h 和周额度显示剩余量，↻ 表示距离重置的时间。仅显示 CLI 返回的项目，关闭开关会沿用原有的状态栏设置。</p></div>
       </section>
       <section data-page="logs" aria-label="运行日志" hidden>
         <div class="card log-card"><div class="card-head"><h2>本次运行</h2><div class="push"><button class="secondary" data-action="copy-logs">复制日志</button> <button class="secondary" data-action="clear-logs">清空</button></div></div>

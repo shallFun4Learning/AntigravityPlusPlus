@@ -9,7 +9,7 @@ const {
 } = require('../features/antigravity-credentials');
 
 function targetId(value) {
-  if (value === 'hub' || value === 'ide') return value;
+  if (value === 'hub' || value === 'ide' || value === 'cli') return value;
   return null;
 }
 
@@ -45,7 +45,8 @@ function createAccountManager({
   confirmationDelay = 2000,
   verificationTimeout = 15000,
   resolveOAuthClient,
-  fetchImpl = globalThis.fetch
+  fetchImpl = globalThis.fetch,
+  cliAccounts = null
 }) {
   let switchStatus = null;
   let revision = 0;
@@ -58,11 +59,12 @@ function createAccountManager({
   function resolveTarget(requested) {
     const explicit = targetId(requested);
     if (explicit) return explicit;
+    if (requested != null && requested !== 'auto') throw new Error('未知的账号目标');
     const current = settings.get();
     const target = desktop.resolveTarget
       ? desktop.resolveTarget(current.targetApp || 'auto', current)
-      : { id: current.targetApp === 'ide' ? 'ide' : 'hub' };
-    return target.id === 'ide' ? 'ide' : 'hub';
+      : { id: current.targetApp === 'ide' ? 'ide' : current.targetApp === 'cli' ? 'cli' : 'hub' };
+    return targetId(target.id) || 'hub';
   }
 
   function targetInfo(target) {
@@ -73,10 +75,16 @@ function createAccountManager({
   }
 
   function checkSession(target) {
+    if (session.closed) throw new Error('Antigravity++ 正在退出');
     if (['preparing', 'launching', 'cleaning'].includes(session.phase)) throw new Error('请等待客户端操作完成');
     if (session.phase === 'running' && session.activeTarget?.id && session.activeTarget.id !== target) {
       throw new Error('另一个客户端正在运行，请先退出后再切换账号');
     }
+  }
+
+  function requireCli(info) {
+    if (!cliAccounts || info.id !== 'cli') throw new Error('当前环境不支持 Antigravity CLI 账号管理');
+    if (!info.exists || !info.appExe) throw new Error('请先配置已安装的 Antigravity CLI 可执行文件');
   }
 
   async function freshAccount(accountId, force = false) {
@@ -183,16 +191,16 @@ function createAccountManager({
     async importCurrent(requestedTarget) {
       const target = resolveTarget(requestedTarget);
       const info = targetInfo(target);
-      const credential = await credentialReader({
-        target,
-        targetInfo: info
-      });
+      if (target === 'cli') requireCli(info);
+      const credential = target === 'cli'
+        ? await cliAccounts.read()
+        : await credentialReader({ target, targetInfo: info });
       if (!credential || typeof credential !== 'object') {
         throw new Error('当前登录状态无法识别');
       }
 
       let email = typeof credential.email === 'string' ? credential.email.trim() : '';
-      if (!email && identityReader) {
+      if (!email && target !== 'cli' && identityReader) {
         const identity = await identityReader({
           target,
           targetInfo: info,
@@ -234,18 +242,36 @@ function createAccountManager({
       const selected = store.get(accountId);
       if (selected.disabled) throw new Error(`账号已停用: ${selected.disabledReason || selected.email}`);
       const previous = store.current(target);
-      const previousSecrets = previous ? store.getSecrets(previous.id) : null;
+      const previousSecrets = previous && target !== 'cli' ? store.getSecrets(previous.id) : null;
       const info = targetInfo(target);
+      const original = settings.get();
+      function checkCliTarget() {
+        if (target !== 'cli') return;
+        const current = settings.get();
+        const targetNow = targetInfo(target);
+        requireCli(targetNow);
+        if (targetNow.appExe !== info.appExe || ['customCliPath', 'cliWorkingDirectory', 'port', 'enableProxy', 'enableCliStatusLine']
+          .some(key => current[key] !== original[key])) throw new Error('CLI 路径或启动设置已改变，请重新切换账号');
+      }
       const advance = stage => updateSwitch(target, accountId, stage);
       advance('checking');
       let wasRunning = false;
       let restoreOnFailure = false;
+      let stagedCredentials = null;
+      let undoCredentials = null;
       try {
         checkSession(target);
+        if (target === 'cli') requireCli(info);
         // A failed refresh should leave the running client and current selection alone.
         const prepared = await freshAccount(accountId);
+        if (target === 'cli') {
+          stagedCredentials = await cliAccounts.prepare({
+            targetInfo: info, account: prepared.account, secrets: prepared.secrets, settings: original
+          });
+        }
         const targetWasRunning = await desktop.running(info);
         checkSession(target);
+        checkCliTarget();
         const sessionWasRunning = session.phase === 'running';
         wasRunning = sessionWasRunning || targetWasRunning;
         if (wasRunning) advance('stopping');
@@ -260,44 +286,91 @@ function createAccountManager({
         if (await desktop.running(info)) {
           throw Object.assign(new Error(`${info.name || target} 仍在运行，请先退出后再切换账号`), { code: 'PROCESS_CONFLICT' });
         }
+        checkSession(target);
+        checkCliTarget();
         restoreOnFailure = true;
         advance('writing');
-        await credentialWriter({
-          target,
-          targetInfo: info,
-          account: prepared.account,
-          secrets: prepared.secrets
-        });
+        if (target === 'cli') {
+          undoCredentials = stagedCredentials.activate();
+        } else {
+          await credentialWriter({ target, targetInfo: info, account: prepared.account, secrets: prepared.secrets });
+        }
         await configure({ targetApp: target });
 
         let launchResult = { ok: true, launched: false };
         if (info.exists || wasRunning) {
           advance('launching');
-          launchResult = await session.launch();
+          checkCliTarget();
+          launchResult = await session.launch(target);
           if (!launchResult.ok) {
             throw Object.assign(new Error(launchResult.error), { code: launchResult.code || 'LAUNCH_FAILED' });
           }
+          // After a successful launch the client owns the live login. A failed
+          // identity check must never stop a new session or rewrite its files.
           restoreOnFailure = false;
           launchResult = { ...launchResult, launched: true };
           advance('verifying');
-          await verifyLogin(target, info, prepared.account, previous);
+          if (target === 'cli') {
+            const generation = session.generation;
+            const emailVerified = await stagedCredentials.confirm();
+            if (!await desktop.running(info) || session.closed || session.phase !== 'running'
+              || session.generation !== generation || session.activeTarget?.id !== 'cli') {
+              throw new Error('CLI 会话已退出或发生变化，无法核实登录账号。');
+            }
+            if (!emailVerified) {
+              store.clearCurrent(target);
+              session.host?.show?.();
+              updateSwitch(target, accountId, 'complete', 'done', { launched: true, emailVerified: false });
+              events.log('ACCOUNT', 'CLI 已登录，未返回邮箱，请在终端中核对账号。', 'tag-warn');
+              return publicResult(prepared.account, {
+                ok: true, target, launched: true, emailVerified: false, requiresLaunch: false
+              });
+            }
+          } else {
+            await verifyLogin(target, info, prepared.account, previous);
+          }
         }
         store.setCurrent(accountId, target);
-        updateSwitch(target, accountId, 'complete', 'done', { launched: Boolean(launchResult.launched) });
+        const detail = { launched: Boolean(launchResult.launched), ...(target === 'cli' ? { emailVerified: true } : {}) };
+        updateSwitch(target, accountId, 'complete', 'done', detail);
         events.log('ACCOUNT', launchResult.launched
-          ? `已核实登录账号 ${prepared.account.email}（${target === 'ide' ? 'IDE 版' : '桌面版'}）`
+          ? `已核实登录账号 ${prepared.account.email}（${target === 'ide' ? 'IDE 版' : target === 'cli' ? 'CLI 版' : '桌面版'}）`
           : '已保存账号选择，待启动客户端后确认登录状态', 'tag-proxy');
         return publicResult(prepared.account, {
           ok: true,
           target,
-          launched: Boolean(launchResult.launched),
+          ...detail,
           requiresLaunch: !launchResult.launched
         });
       } catch (error) {
         const failedAt = switchStatus.stage;
-        if (restoreOnFailure) {
-          advance('restoring');
-          await restorePrevious(target, previous, previousSecrets, wasRunning);
+        try {
+          if (restoreOnFailure) {
+            advance('restoring');
+            if (target !== 'cli') {
+              await restorePrevious(target, previous, previousSecrets, wasRunning);
+            } else {
+              // A previous CLI login need not be present in the account store.
+              undoCredentials?.();
+              if (wasRunning && !session.closed && undoCredentials) {
+                checkCliTarget();
+                const restarted = await session.launch('cli');
+                if (!restarted.ok) throw new Error('原登录已恢复，但未能重新启动 CLI。');
+              } else if (!wasRunning && original.targetApp && original.targetApp !== target && !session.closed) {
+                await configure({ targetApp: original.targetApp });
+              }
+            }
+          } else if (target === 'cli' && failedAt === 'verifying') {
+            store.clearCurrent(target);
+            session.host?.show?.();
+          }
+        } catch (restoreError) {
+          if (target === 'cli') {
+            try { store.clearCurrent(target); } catch { /* The index may be unwritable. */ }
+            session.host?.show?.();
+          }
+          error = new Error(`${error.message}。自动恢复未完成。${restoreError.message}`);
+          events.log('ACCOUNT', error.message, 'tag-alert');
         }
         updateSwitch(target, accountId, failedAt, 'failed', { error: error.message });
         throw error;
@@ -305,6 +378,7 @@ function createAccountManager({
     },
 
     async remove(accountId) {
+      if (switchStatus?.state === 'working') throw new Error('正在切换账号，请等待本次操作完成');
       const account = store.get(accountId);
       if (session.phase !== 'idle' && Object.values(store.currentIds()).includes(accountId)) {
         throw new Error('当前账号正在使用，请先退出 Antigravity 后再删除');

@@ -1,5 +1,20 @@
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
+const { promisify } = require('node:util');
 const fs = require('node:fs');
+
+async function browseCliPath(folder) {
+  if (process.platform !== 'darwin') throw new Error('CLI 暂仅支持 macOS');
+  const chooser = folder
+    ? 'choose folder with prompt "选择 CLI 工作目录"'
+    : 'choose file with prompt "选择已安装的 Antigravity CLI" with invisibles';
+  const script = ['try', 'return POSIX path of (' + chooser + ')', 'on error number -128', 'return ""', 'end try'];
+  try {
+    const { stdout } = await promisify(execFile)('/usr/bin/osascript', ['-e', script.join('\n')], { timeout: 120000 });
+    return stdout.trim() || null;
+  } catch {
+    throw new Error('无法打开系统选择窗口，请手动输入完整路径。');
+  }
+}
 
 function browseExecutable({ title = '选择 Antigravity 可执行文件 (.exe)' } = {}) {
   if (process.platform !== 'win32') return Promise.resolve(null);
@@ -47,6 +62,7 @@ function createHost({ native, testMode, events }) {
   }
   return {
     open,
+    browseCliPath: testMode ? async () => null : browseCliPath,
     browseExecutable: testMode ? async () => null : browseExecutable,
     hide: () => send({ cmd: 'hide_easyag' }),
     show: () => send({ cmd: 'popup' }),

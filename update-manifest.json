@@ -1,6 +1,6 @@
 {
   "edition": "plusplus",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "dictVersion": "2026-12-18-hotfix1",
   "dicts": {
     "ui_v2.json": {
@@ -13,7 +13,7 @@
     }
   },
   "runtime": {
-    "version": "0.1.7",
+    "version": "0.1.8",
     "files": {
       "server.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/server.js",
@@ -21,7 +21,7 @@
       },
       "index.html": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/index.html",
-        "sha256": "5e01870d96fc9a0fe8642e07cf4129c0eb1699b471511b5bee16dfad8c98aabd"
+        "sha256": "f5dbb1c8b8c8ef56008059c7efb75930359daf02f1d1bafb923cff3af468add2"
       },
       "core/events.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/events.js",
@@ -29,11 +29,11 @@
       },
       "core/account-manager.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/account-manager.js",
-        "sha256": "3022ad1ab4fa006ec0e8d8fc32967b7b62e3f98699d4f22afb32c6d0f402bec9"
+        "sha256": "658812d735e73caa84babaa5f92c6c1697a629c5501bc79734f954eb776d26b2"
       },
       "core/accounts.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/accounts.js",
-        "sha256": "adc6d911a326d1a90fee8c8782a16d6c827ce434b9280585294e66c91b3c5478"
+        "sha256": "3b7f3c5ae2e1f679fd953fcabfbd0314b07fae01ca48a93c81673dfc3946143e"
       },
       "core/oauth.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/oauth.js",
@@ -41,11 +41,11 @@
       },
       "core/session.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/session.js",
-        "sha256": "939cbccce836233b3c48bffc84aca5c120c74bdba14fd18c1ab3b17900bcc66b"
+        "sha256": "ef9473ab3eb8e244c10597d46fef55436ce95efe7393a46963817a3413891e24"
       },
       "core/settings.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/settings.js",
-        "sha256": "0460f379d799be32aabffdb218689a36bd563fcfcb8a3fbf79167b1b057f33e3"
+        "sha256": "e465cfe1e182552cdbdc053361c55a8d050f38483c3675557bbcb968bbdadb16"
       },
       "core/storage.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/storage.js",
@@ -53,7 +53,7 @@
       },
       "features/antigravity-credentials.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/antigravity-credentials.js",
-        "sha256": "65df1bb5b6fa25af6ae04f8146b117de77d8fb9ab7ac907280f7bd276178af8c"
+        "sha256": "d55507eff4f3819f91396c66424a2dce632e75076d7f2bc6e9022112f26c3257"
       },
       "features/context-monitor.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/context-monitor.js",
@@ -89,7 +89,19 @@
       },
       "features/proxy.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/proxy.js",
-        "sha256": "c460791272d015251f6dcd173c0c4dbc4b58669e9db656ba4708c746b94e1f78"
+        "sha256": "621d84edb111980f8b9babaa7ce01f7e9e48a1212b740f1ab0bac54ce4f4fb65"
+      },
+      "features/cli-launcher.js": {
+        "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/cli-launcher.js",
+        "sha256": "846304a3f92f229fa89b7ba644f95c259d03aa2798b65b64ffacc5a670ef749b"
+      },
+      "features/cli-accounts.js": {
+        "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/cli-accounts.js",
+        "sha256": "87d6205b1b3cf2bbec0f61f4c9bdfef3576141a081e4447a5e7a84e9523f3402"
+      },
+      "features/cli-statusline.js": {
+        "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/cli-statusline.js",
+        "sha256": "125333ef614230eb1dbd1f6c4e1e0ae72d5edb0d4fec151775643f8209e49b60"
       },
       "features/transcript-context.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/features/transcript-context.js",
@@ -105,11 +117,11 @@
       },
       "adapters/desktop/discovery.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/discovery.js",
-        "sha256": "b1e6935a3f412fc69101450f972cbff5f665cc029dea0c742fe81b2bcfc7dcbe"
+        "sha256": "795184300da99464c44a1fa8ec830f570d655d7adb433fc1e7fddf5774ca5840"
       },
       "adapters/desktop/index.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/index.js",
-        "sha256": "2ab65caf62823bd289329de0e6482cbeddd515a39711d8808920deba80cdcb0f"
+        "sha256": "dad5b1fb0b196beba9a7fa3d2fd4146259ef11b71532de937933a0c7f9068018"
       },
       "adapters/desktop/oauth-client.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/oauth-client.js",
@@ -133,31 +145,31 @@
       },
       "desktop/api.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/desktop/api.js",
-        "sha256": "3f0a32fddba8d4f7d2edbac5cc02145cb99925c7deea96dcfa030e9e67cb1fe6"
+        "sha256": "0dbf2db9c2877b46873f531bd3e797b639dfbe9beade6ce5c446fa6a7c6fc099"
       },
       "desktop/application.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/desktop/application.js",
-        "sha256": "e441ae371e0e14dbce9612e9cc278e2d4bf4f289db14f918a4213e0368fe41cd"
+        "sha256": "41a7c7af61c03c79d5047fec2485a1e39c28cebc14a4382664236f1de0b81b64"
       },
       "desktop/host.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/desktop/host.js",
-        "sha256": "453e6d341c1cf2c978978d9200f6269b67970f9ae9e9247861d2e517b8fbf9f5"
+        "sha256": "937a996706cc13855c2961301a09172e58354208a43624445c75e3d3e3280b77"
       },
       "ui/api.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/ui/api.js",
-        "sha256": "3bffd0a325db3705a8af13699b44a228dd71d06fb14cbc883521aecd7b7769bd"
+        "sha256": "d81e62335faa89e2fbc95b3710c18e3c11ec7bfaec06680370877da2f13bc3e3"
       },
       "ui/launcher.css": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/ui/launcher.css",
-        "sha256": "2ce0ceae6731762e6602561dc5071221d73ef27690985e198a3d7a18b47e0582"
+        "sha256": "1935699f226098e10dca23598652b3ec57d85018505ea2e2d61edb23df58b4a2"
       },
       "ui/launcher.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/ui/launcher.js",
-        "sha256": "0fe93b715eab2a0fd8f60ea67cb37d89a0cdb1ec8cdef8dae54d20b0c8ab0d24"
+        "sha256": "1ed01f5eb8a9999a066fc4badf4fd2b9538009b7f5723a1720c343f7a37d88c0"
       },
       "ui/workspace.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/ui/workspace.js",
-        "sha256": "f8149b024cb5f4c725fbaed2c84d13bfc38301fef594dd852da90815eb27fd14"
+        "sha256": "e0d907773ee67b3966210d0e2566d4b788805da5855001cc6b8d377ee8c32eba"
       }
     }
   }

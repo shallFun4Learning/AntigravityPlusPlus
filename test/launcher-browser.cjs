@@ -15,13 +15,14 @@ async function main() {
   const executable = process.argv[2];
   assert.ok(executable && fs.existsSync(executable), 'Supply an installed Chromium executable');
   const root = process.argv[3] ? path.resolve(process.argv[3]) : path.resolve(__dirname, '..');
+  assert.ok(fs.existsSync(path.join(root, 'index.html')), 'Expected a launcher index.html in ' + root);
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'easyag-launcher-browser-'));
   const calls = [];
   const status = {
     activeTarget: 'hub', phase: 'idle', port: 7890, enableProxy: true,
-    enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true, dictEntries: 4150, clientRunning: false,
+    enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true, enableCliStatusLine: true, cliWorkingDirectory: '', dictEntries: 4150, clientRunning: false,
     accountRiskAcknowledged: false,
-    accounts: { accounts: [], currentByTarget: { hub: null, ide: null } },
+    accounts: { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } },
     targets: {
       hub: { exists: true, appExe: 'C:\\Synthetic\\Antigravity.exe' },
       ide: { exists: false, appExe: '' }
@@ -35,6 +36,7 @@ async function main() {
   let failRiskSave = false;
   let finishSwitch;
   let failSwitch = true;
+  let pickedCliPath = null;
   const streams = new Set();
   function publishStatus(patch) {
     Object.assign(status, patch);
@@ -125,10 +127,13 @@ async function main() {
         hasRefreshToken: Boolean(input.refreshToken),
         tokenExpiresAt: 0
       };
-      status.accounts = { accounts: [account], currentByTarget: { hub: null, ide: null } };
+      status.accounts = { accounts: [account], currentByTarget: { hub: null, ide: null, cli: null } };
       result = { ok: true, account, accounts: status.accounts };
     }
-    if (route === '/api/accounts/switch') {
+    if (route === '/api/accounts/switch' && input.target === 'cli') {
+      const account = status.accounts.accounts.find(item => item.id === input.accountId);
+      result = { ok: true, launched: true, emailVerified: false, account, accounts: status.accounts };
+    } else if (route === '/api/accounts/switch') {
       const account = status.accounts.accounts.find(item => item.id === input.accountId) || status.accounts.accounts[0];
       progress(account.id, 'writing', 'working');
       await new Promise(resolve => { finishSwitch = resolve; });
@@ -145,8 +150,12 @@ async function main() {
       }
     }
     if (route === '/api/logs') result = [{ at: new Date().toISOString(), category: 'SYSTEM', message: '启动器已就绪' }];
-    if (route === '/api/config') {
-      for (const key of ['port', 'enableProxy', 'enableI18n', 'enableContextMonitor', 'enableQuotaMonitor']) if (key in input) status[key] = input[key];
+    if (route === '/api/browse-cli-path') result = { ok: true, path: pickedCliPath, canceled: !pickedCliPath };
+    if (route === '/api/config' && input.cliWorkingDirectory === 'missing') {
+      res.statusCode = 400;
+      result = { ok: false, error: '请选择可访问的 CLI 工作目录' };
+    } else if (route === '/api/config') {
+      for (const key of ['port', 'enableProxy', 'enableI18n', 'enableContextMonitor', 'enableQuotaMonitor', 'enableCliStatusLine', 'cliWorkingDirectory']) if (key in input) status[key] = input[key];
     }
     if (route === '/api/config' && input.targetApp) status.activeTarget = input.targetApp;
     if (route === '/api/config' && input.accountRiskAcknowledged === true) {
@@ -359,6 +368,7 @@ async function main() {
     assert.equal(await evaluate("document.getElementById('enhancementMonitorToggle').indeterminate"), false);
     const checked = id => evaluate(`document.getElementById(${JSON.stringify(id)}).checked`);
     const shown = id => evaluate(`!!document.getElementById(${JSON.stringify(id)}).getClientRects().length`);
+    assert.equal(await shown('targetCliBtn'), false, 'do not offer CLI on unsupported platforms');
     await click('contextMonitorToggle');
     assert.equal(await evaluate("document.getElementById('enhancementMonitorToggle').indeterminate"), true);
     assert.equal(await checked('quotaMonitorToggle'), true);
@@ -481,10 +491,92 @@ async function main() {
     await click('modalCloseBtn'); await waitFor(`!(${visible})`);
     await click('launchBtn'); await waitFor(visible);
     await click('pathModal'); await waitFor(`!(${visible})`);
+    failLaunch = false;
+    publishStatus({ phase: 'idle', targets: { ...status.targets, cli: { exists: false, appExe: '' } } });
+    await navigate('home');
+    await waitFor("!document.getElementById('targetCliBtn').hidden");
+    await click('targetCliBtn');
+    await click('launchBtn');
+    await waitFor(visible);
+    assert.match(await evaluate("document.getElementById('pathTipText').textContent"), /官方 CLI/);
+    pickedCliPath = '/Users/test/.local/bin/agy';
+    await click('browseExeBtn');
+    await waitFor(`!(${visible})`);
+    assert.equal(status.targets.cli.appExe, pickedCliPath);
+    await waitFor("document.getElementById('cliSettingsCard').getClientRects().length");
+    assert.equal(await shown('enhanceCard'), false);
+    assert.equal(await shown('cliSettingsCard'), true);
+    assert.equal(await checked('cliStatusLineToggle'), true);
+    assert.match(await evaluate("document.getElementById('cliPreview').textContent"), /5h.*周/);
+    await click('cliStatusLineToggle');
+    const waitForServer = async predicate => {
+      for (let i = 0; i < 100; i++) { if (predicate()) return; await sleep(50); }
+      assert.fail('No matching launcher request');
+    };
+    await waitForServer(() => !status.enableCliStatusLine);
+    assert.equal(await shown('cliOff'), true);
+    await navigate('enhance');
+    assert.equal(await shown('ringGuide'), false);
+    assert.equal(await shown('cliGuide'), true);
+    await click('cliStatusLineToggle');
+    await waitForServer(() => status.enableCliStatusLine);
+    await navigate('home');
+    pickedCliPath = '/tmp/synthetic-cli-project';
+    await click('cliDirectoryBrowse');
+    await waitForServer(() => status.cliWorkingDirectory === pickedCliPath);
+    await waitFor("!document.getElementById('cliDirectoryBrowse').disabled");
+    pickedCliPath = null;
+    await click('cliDirectoryBrowse');
+    await waitFor("!document.getElementById('cliDirectoryBrowse').disabled");
+    assert.equal(status.cliWorkingDirectory, '/tmp/synthetic-cli-project');
+    assert.equal(await shown('cliDirectoryClear'), true);
+    await screenshot('cli-home');
+    await resize(520, 640);
+    assert.equal(await evaluate("document.getElementById('workspace').scrollWidth <= document.getElementById('workspace').clientWidth"), true);
+    await evaluate("document.getElementById('cliSettingsCard').scrollIntoView({block:'center'})");
+    await screenshot('cli-narrow');
+    await resize(1080, 730);
+    await click('cliDirectoryClear');
+    await waitForServer(() => status.cliWorkingDirectory === '');
+    const editDir = dir => evaluate(`(() => {
+      const field = document.getElementById('cliWorkingDirectoryInput');
+      field.value = ${JSON.stringify(dir)}; field.dispatchEvent(new Event('input')); field.dispatchEvent(new Event('change'));
+    })()`);
+    await editDir('missing');
+    await waitFor("document.getElementById('cliDirectoryError').textContent.includes('目录')");
+    await click('launchBtn');
+    await waitFor("document.body.dataset.uiState === 'error'");
+    assert.ok(!calls.some(call => call.route === '/api/launch' && call.input.target === 'cli'));
+    await editDir('/tmp/synthetic-cli-project');
+    await waitFor("!document.getElementById('cliDirectoryError').textContent");
+    await navigate('accounts');
+    await click('switchAccountBtn');
+    await waitFor("document.getElementById('accountConfirmModal').style.display === 'flex'");
+    assert.match(await evaluate("document.getElementById('accountConfirmMessage').textContent"), /只重启.*CLI.*共用登录文件/);
+    await click('accountConfirmOk');
+    await waitFor("document.getElementById('switchProgress').textContent.includes('未返回邮箱')");
+    assert.doesNotMatch(await evaluate("document.getElementById('noticeText').textContent"), /已核实/);
+    assert.equal(await evaluate("document.getElementById('switchAccountBtn').disabled"), false);
+    await navigate('home');
+    await click('launchBtn');
+    await waitFor("document.body.dataset.uiState === 'running'");
+    assert.ok(calls.some(call => call.route === '/api/launch' && call.input.target === 'cli'));
+    for (const id of ['cliDirectoryBrowse', 'cliWorkingDirectoryInput', 'cliStatusLineToggle', 'proxyToggle']) {
+      assert.equal(await evaluate(`document.getElementById(${JSON.stringify(id)}).disabled`), true);
+    }
+    await click('launchBtn');
+    await waitFor("document.getElementById('processModal').style.display === 'flex'");
+    assert.match(await evaluate("document.getElementById('processModalDesc').textContent"), /仅重启.*CLI/);
+    await click('processCancelBtn');
+    publishStatus({ phase: 'idle', clientRunning: false, cdpSockets: 0 });
+    await waitFor("document.body.dataset.uiState === 'idle'");
+    await click('targetHubBtn');
+    assert.equal(await shown('enhanceCard'), true);
+    assert.equal(await shown('cliSettingsCard'), false);
     await click('updateBtn');
     await waitFor("document.getElementById('updateActionText').textContent === '↻ 检查更新'");
     assert.ok(calls.some(call => call.route === '/api/update'));
-    console.log('PASS: independent ring controls, IDE preview across polling and session events, explicit path selection, account actions, launch and recovery');
+    console.log('PASS: desktop/IDE rings, CLI controls and paths, account confirmation, launch and recovery');
   } finally {
     if (socket) { try { await socket.command('Browser.close'); } catch {} socket.close(); }
     if (browser.exitCode === null) browser.kill();
