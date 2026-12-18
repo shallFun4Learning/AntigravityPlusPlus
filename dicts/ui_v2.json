@@ -1822,6 +1822,7 @@
   "Syncing...": "同步中...",
   "Syntax Highlighting": "语法高亮",
   "System": "跟随系统",
+  "System (settings section)": "系统",
   "System Junk File Cleanup": "系统垃圾文件清理",
   "System Prompt": "系统提示词",
   "Tab Size": "制表符宽度",
@@ -3462,5 +3463,13 @@
   "{current}/{total} steps": "{current}/{total} 步",
   "Turn {current} of {total}": "第 {current}/{total} 轮",
   "Load older messages, showing {current} of {total}": "加载更早的消息（已显示 {current}/{total} 条）",
-  "Project: {name}": "项目：{name}"
+  "Project: {name}": "项目：{name}",
+  "Agent": "智能体",
+  "Needs review": "待审核",
+  "Mute Tab": "将标签页静音",
+  "Unmute Tab": "取消标签页静音",
+  "Show tool arguments": "显示工具参数",
+  "Hide tool arguments": "隐藏工具参数",
+  "Fork in Current Folder": "在当前文件夹中派生对话",
+  "Fork in New Git Worktree": "在新 Git 工作树中派生对话"
 }

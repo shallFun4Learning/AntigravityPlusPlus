@@ -42,6 +42,7 @@ function createAccountManager({
   credentialReader = readCurrentCredentials,
   identityReader = null,
   verificationDelays = [0, 500, 1000, 1500, 2000, 3000, 4000],
+  confirmationDelay = 2000,
   verificationTimeout = 15000,
   resolveOAuthClient,
   fetchImpl = globalThis.fetch
@@ -71,6 +72,13 @@ function createAccountManager({
     return { id: target, name: target, exists: false };
   }
 
+  function checkSession(target) {
+    if (['preparing', 'launching', 'cleaning'].includes(session.phase)) throw new Error('请等待客户端操作完成');
+    if (session.phase === 'running' && session.activeTarget?.id && session.activeTarget.id !== target) {
+      throw new Error('另一个客户端正在运行，请先退出后再切换账号');
+    }
+  }
+
   async function freshAccount(accountId, force = false) {
     const account = store.get(accountId);
     const secrets = store.getSecrets(accountId);
@@ -88,19 +96,30 @@ function createAccountManager({
     const { signal } = controller;
     const timeout = setTimeout(() => controller.abort(), verificationTimeout);
     const expired = new Promise(resolve => signal.addEventListener('abort', () => resolve(null), { once: true }));
+    const expected = account.email.trim().toLowerCase();
+    const active = () => !signal.aborted && sameSession();
+    async function readAfter(wait) {
+      try {
+        if (wait) await delay(wait, null, { signal });
+        if (!active()) return '';
+        const identity = await Promise.race([identityReader({ target, targetInfo: info, signal }), expired]);
+        return active() ? identityEmail(identity).toLowerCase() : '';
+      } catch {
+        return '';
+      }
+    }
     let observed = '';
+    let matchedOnce = false;
     try {
       for (const wait of verificationDelays) {
-        if (!identityReader || !sameSession() || signal.aborted) break;
-        if (wait) await delay(wait, null, { signal }).catch(() => {});
-        if (!sameSession() || signal.aborted) break;
-        try {
-          const identity = await Promise.race([identityReader({ target, targetInfo: info, signal }), expired]);
-          observed = identityEmail(identity).toLowerCase();
-        } catch {
-          observed = '';
-        }
-        if (sameSession() && !signal.aborted && observed && observed === account.email.trim().toLowerCase()) return;
+        if (!identityReader || !active()) break;
+        observed = await readAfter(wait);
+        if (!observed || observed !== expected || !active()) continue;
+        // A startup identity can disappear as soon as the client finishes signing in.
+        // Confirm even a match on the last retry, within the original timeout.
+        matchedOnce = true;
+        observed = await readAfter(confirmationDelay);
+        if (observed === expected && active()) return;
       }
     } finally {
       clearTimeout(timeout);
@@ -109,6 +128,12 @@ function createAccountManager({
     if (!sameSession()) observed = '';
     if (!observed || observed !== previous?.email?.trim().toLowerCase()) store.clearCurrent(target);
     session.host?.show?.();
+    if (!observed && sameSession() && target === 'hub' && account.hasAicodeScope === false) {
+      throw new Error('未能核实登录状态。上次授权结果未包含 aicode 权限。若已退回登录页，请在 Antigravity 中重新登录并授权，再导入当前登录。');
+    }
+    if (matchedOnce && !observed && sameSession()) {
+      throw new Error('曾检测到所选账号，但未能核实登录是否保持。若已退回登录页，请在 Antigravity 中重新登录并完成授权。');
+    }
     throw new Error(observed
       ? '客户端登录的账号与所选账号不一致，请在 Antigravity 中重新登录所选账号。'
       : '未能核实客户端的登录账号，请在 Antigravity 中检查登录状态，必要时重新登录。');
@@ -216,11 +241,11 @@ function createAccountManager({
       let wasRunning = false;
       let restoreOnFailure = false;
       try {
-        if (['preparing', 'launching', 'cleaning'].includes(session.phase)) throw new Error('请等待客户端操作完成');
-        if (session.phase === 'running' && session.activeTarget?.id && session.activeTarget.id !== target) {
-          throw new Error('另一个客户端正在运行，请先退出后再切换账号');
-        }
+        checkSession(target);
+        // A failed refresh should leave the running client and current selection alone.
+        const prepared = await freshAccount(accountId);
         const targetWasRunning = await desktop.running(info);
+        checkSession(target);
         const sessionWasRunning = session.phase === 'running';
         wasRunning = sessionWasRunning || targetWasRunning;
         if (wasRunning) advance('stopping');
@@ -237,7 +262,6 @@ function createAccountManager({
         }
         restoreOnFailure = true;
         advance('writing');
-        const prepared = await freshAccount(accountId);
         await credentialWriter({
           target,
           targetInfo: info,

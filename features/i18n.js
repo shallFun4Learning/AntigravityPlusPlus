@@ -47,7 +47,25 @@ function installI18n(window, document, dictionary, enabled) {
     [/^Turn (\d+) of (\d+)$/, 'Turn {current} of {total}'],
     [/^Load older messages, showing (\d+) of (\d+)$/, 'Load older messages, showing {current} of {total}']
   ];
-  function lookup(key) {
+  function isSettingsSection(element) {
+    // A theme picker can be nested inside the settings navigation.
+    if (element?.closest?.('select,option,[role="combobox"],[role="listbox"],[role="option"],[role="radio"],[role="menuitemradio"],[data-testid*="theme" i],[aria-haspopup="listbox"]')) return false;
+    if (element?.closest?.('h1,h2,h3,h4,h5,h6,[role="heading"],[data-testid*="settings-section" i]')) return true;
+    // Plain buttons and divs may have no semantic roles. Check only nearby
+    // labels, which might already have been translated during this pass.
+    for (let item = element, depth = 0; item && depth < 3; item = item.parentElement, depth++) {
+      for (const sibling of [item.previousElementSibling, item.nextElementSibling]) {
+        if (!sibling || sibling.childElementCount > 4) continue;
+        const label = sibling.textContent?.trim();
+        if (!label) continue;
+        if (['Light', 'Dark', dictionary.Light, dictionary.Dark].includes(label)) return false;
+        if (label === 'Agent' || label === dictionary.Agent) return true;
+      }
+    }
+    return Boolean(element?.closest?.('nav,[role="navigation"],[role="tab"]'));
+  }
+  function lookup(key, element) {
+    if (key === 'System' && isSettingsSection(element)) return dictionary['System (settings section)'] || '系统';
     if (typeof dictionary[key] === 'string') return dictionary[key];
     const project = key.match(/^Project: ([^\r\n]{1,80})$/);
     if (project && dictionary['Project: {name}']) {
@@ -78,7 +96,7 @@ function installI18n(window, document, dictionary, enabled) {
     const raw = node.nodeValue;
     if (texts.get(node)?.translated === raw) return;
     const key = raw?.trim();
-    const value = key && lookup(key);
+    const value = key && lookup(key, node.parentElement);
     if (!value || value === key) return;
     const translated = raw.replace(key, () => value);
     texts.set(node, { original: raw, translated });
@@ -90,7 +108,7 @@ function installI18n(window, document, dictionary, enabled) {
       const original = element.getAttribute(name);
       if (attributes.get(element)?.get(name)?.translated === original) continue;
       const key = original?.trim();
-      const value = key && lookup(key);
+      const value = key && lookup(key, element);
       if (!value || value === key) continue;
       const translated = original.replace(key, () => value);
       if (!attributes.has(element)) attributes.set(element, new Map());

@@ -57,7 +57,7 @@ function avatarText(account) {
 }
 
 const stageLabels = {
-  checking: '检查客户端状态', stopping: '退出客户端', writing: '更新登录状态',
+  checking: '检查账号和客户端', stopping: '退出客户端', writing: '更新登录状态',
   launching: '启动客户端', verifying: '核对登录账号', restoring: '恢复切换前的状态'
 };
 
@@ -148,7 +148,7 @@ export function createAccountPanel({ onSwitch, onRefresh, onDelete }) {
       const name = accounts.find(account => account.id === progress.accountId);
       const prefix = name ? `${accountDisplayName(name)} · ` : '';
       const stage = stageLabels[progress.stage] || '切换账号';
-      let text = `正在${stage}…`;
+      let text = progress.stage === 'verifying' ? '正在核对登录账号并确认登录状态…' : `正在${stage}…`;
       if (progress.state === 'failed') text = `${stage}失败。${progress.error}`;
       if (progress.state === 'done') text = progress.launched ? `${targetName}已启动，登录账号已核实` : '已保存选择，请配置客户端路径后启动并确认登录';
       feedback.dataset.state = progress.state;

@@ -25,6 +25,7 @@ test('AccountStore encrypts token secrets and keeps account metadata usable', t 
   assert.equal(account.email, 'user@example.com');
   assert.equal(account.hasAccessToken, true);
   assert.equal(account.hasRefreshToken, true);
+  assert.equal(account.hasAicodeScope, null);
   assert.equal(store.list().length, 1);
   assert.deepEqual(store.getSecrets(account.id), {
     accessToken: 'access-secret',
@@ -56,6 +57,19 @@ test('AccountStore encrypts token secrets and keeps account metadata usable', t 
   assert.equal(store.currentIds().hub, null);
 });
 
+test('authorization diagnostics survive restart and reset after reauthorization or an unknown grant', t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-grants-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const input = { email: 'test@example.com', accessToken: 'fixture' };
+  const { id } = new AccountStore(dataDir).add({ ...input, hasAicodeScope: false });
+  const store = new AccountStore(dataDir);
+  assert.equal(store.get(id).hasAicodeScope, false);
+  assert.equal(store.add({ ...input, hasAicodeScope: true }).hasAicodeScope, true);
+  assert.equal(store.add(input).hasAicodeScope, null);
+  assert.equal(store.updateToken(id, { hasAicodeScope: false }).hasAicodeScope, false);
+  assert.equal(store.updateToken(id, {}).hasAicodeScope, null);
+});
+
 test('token refresh updates access token without replacing refresh token', async t => {
   const previousId = process.env.ANTIGRAVITY_OAUTH_CLIENT_ID;
   const previousSecret = process.env.ANTIGRAVITY_OAUTH_CLIENT_SECRET;
@@ -81,12 +95,13 @@ test('token refresh updates access token without replacing refresh token', async
         ok: true,
         status: 200,
         async json() {
-          return { access_token: 'new-access', expires_in: 1800, id_token: 'new-id' };
+          return { access_token: 'new-access', expires_in: 1800, id_token: 'new-id', scope: 'openid https://www.googleapis.com/auth/aicode-other' };
         }
       };
     }
   );
   assert.equal(response.accessToken, 'new-access');
+  assert.equal(response.hasAicodeScope, false);
   assert.equal(response.refreshToken, 'old-refresh');
   assert.equal(response.idToken, 'new-id');
   assert.ok(response.expiryTimestamp > Date.now());

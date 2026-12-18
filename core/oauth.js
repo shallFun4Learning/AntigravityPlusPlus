@@ -20,6 +20,12 @@ function text(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
+// Diagnostic only. A missing scope field says nothing about the user's grants.
+function aicodeGrant(scope) {
+  const granted = text(scope);
+  return granted ? granted.split(/\s+/).includes('https://www.googleapis.com/auth/aicode') : null;
+}
+
 function normalizeKey(value) {
   return text(value).toLowerCase();
 }
@@ -134,6 +140,7 @@ async function exchangeAuthorizationCode({
   }
   return {
     client,
+    hasAicodeScope: aicodeGrant(payload.scope),
     accessToken: text(payload.access_token),
     refreshToken: text(payload.refresh_token),
     idToken: text(payload.id_token),
@@ -177,6 +184,7 @@ module.exports = {
   USERINFO_URL,
   DEFAULT_CLIENT_KEY,
   DEFAULT_SCOPES,
+  aicodeGrant,
   resolveOAuthClient,
   requestToken,
   buildAuthorizationUrl,

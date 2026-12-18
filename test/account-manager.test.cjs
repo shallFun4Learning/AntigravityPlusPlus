@@ -12,6 +12,8 @@ function fixture(t, {
   targetRunning = false,
   credentialReader,
   identityReader,
+  confirmationDelay = 0,
+  fetchImpl,
   verificationTimeout
 } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'antigravity-plus-plus-manager-'));
@@ -48,7 +50,10 @@ function fixture(t, {
     },
     session,
     verificationDelays: [0, 0, 0],
+    confirmationDelay,
     verificationTimeout,
+    fetchImpl,
+    resolveOAuthClient: () => ({ clientId: 'fixture', clientSecret: 'fixture' }),
     identityReader: identityReader ?? (async () => calls.findLast(call => call.write)?.write),
     events: { log: (...args) => calls.push(args), publish: event => calls.push(event) },
     configure: async input => {
@@ -110,8 +115,8 @@ test('account manager restarts an already running Antigravity even before sessio
     ['checking', 'stopping', 'writing', 'launching', 'verifying', 'complete']);
 });
 
-test('login verification tolerates startup errors and a stale identity before matching', async t => {
-  const identities = [null, 'old@example.com', { email: ' New@EXAMPLE.com ' }];
+test('login verification confirms even a last-attempt match after startup errors and a stale identity', async t => {
+  const identities = [null, 'old@example.com', { email: ' New@EXAMPLE.com ' }, 'new@example.com'];
   const { manager } = fixture(t, { targetExists: true, identityReader: async ({ target, signal }) => {
     assert.equal(target, 'ide');
     assert.equal(signal.aborted, false);
@@ -126,6 +131,91 @@ test('login verification tolerates startup errors and a stale identity before ma
   assert.equal(result.requiresLaunch, false);
   assert.equal(manager.current('ide').account.id, selected.id);
   assert.equal(identities.length, 0);
+});
+
+test('a single startup match followed by sign-out never marks the selected account current', async t => {
+  let reads = 0;
+  const { manager, store, calls } = fixture(t, {
+    targetExists: true,
+    identityReader: async () => ++reads === 1 ? 'new@example.com' : null
+  });
+  const previous = manager.add({ email: 'old@example.com', accessToken: 'old' });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'new' });
+  store.setCurrent(previous.id, 'hub');
+  store.setCurrent(previous.id, 'ide');
+  await assert.rejects(manager.switch(selected.id, 'hub'), /退回登录页.*重新登录.*授权/);
+  assert.equal(manager.current('hub').account, null);
+  assert.equal(manager.current('ide').account.id, previous.id);
+  assert.equal(manager.switchStatus.stage, 'verifying');
+  assert.equal(manager.switchStatus.state, 'failed');
+  assert.ok(!calls.some(call => call.accountSwitch?.state === 'done'));
+  assert.equal(calls.filter(call => call.write).length, 1);
+  assert.ok(calls.includes('show'));
+});
+
+test('an interrupted confirmation needs a fresh pair of matching reads', async t => {
+  const sequence = ['new@example.com', null, 'new@example.com', 'new@example.com'];
+  const { manager } = fixture(t, { targetExists: true, identityReader: async () => {
+    const value = sequence.shift();
+    if (!value) throw new Error('temporarily unavailable');
+    return value;
+  } });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'fixture' });
+  await manager.switch(selected.id, 'hub');
+  assert.equal(sequence.length, 0);
+  assert.equal(manager.current('hub').account.id, selected.id);
+});
+
+test('scope hints apply only to unconfirmed desktop logins with a known missing grant', async t => {
+  let reported = null;
+  const { manager } = fixture(t, { targetExists: true, identityReader: async () => reported });
+  const input = { email: 'new@example.com', accessToken: 'fixture' };
+  const account = manager.add({ ...input, hasAicodeScope: false });
+  await assert.rejects(manager.switch(account.id, 'hub'), /aicode.*重新登录/);
+  await assert.rejects(manager.switch(account.id, 'ide'), error => !error.message.includes('aicode'));
+  reported = input.email;
+  assert.equal((await manager.switch(account.id, 'hub')).ok, true);
+  reported = null;
+  manager.add(input);
+  await assert.rejects(manager.switch(account.id, 'hub'), error => /未能核实/.test(error.message) && !error.message.includes('aicode'));
+});
+
+test('a fallback to the previous account during confirmation keeps its badge', async t => {
+  let reads = 0;
+  const { manager, store } = fixture(t, { targetExists: true,
+    identityReader: async () => ++reads === 1 ? 'new@example.com' : 'old@example.com'
+  });
+  const previous = manager.add({ email: 'old@example.com', accessToken: 'old' });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'new' });
+  store.setCurrent(previous.id, 'hub');
+  await assert.rejects(manager.switch(selected.id, 'hub'), /不一致/);
+  assert.equal(manager.current('hub').account.id, previous.id);
+});
+
+test('confirmation shares the initial deadline and cannot report success before the delay', async t => {
+  let reads = 0;
+  const { manager } = fixture(t, { targetExists: true, confirmationDelay: 500, verificationTimeout: 25,
+    identityReader: async () => { reads++; return 'new@example.com'; }
+  });
+  const selected = manager.add({ email: 'new@example.com', accessToken: 'fixture' });
+  await assert.rejects(manager.switch(selected.id, 'hub'), /未能核实/);
+  assert.equal(reads, 1);
+  assert.equal(manager.current('hub').account, null);
+});
+
+test('an expired grant asks for reauthorization before stopping a running client', async t => {
+  const { manager, store, session, calls } = fixture(t, { targetExists: true, targetRunning: true,
+    fetchImpl: async () => ({ ok: false, status: 400, json: async () => ({ error: 'invalid_grant' }) })
+  });
+  const previous = manager.add({ email: 'old@example.com', accessToken: 'old' });
+  const selected = manager.add({ email: 'new@example.com', refreshToken: 'fixture' });
+  store.setCurrent(previous.id, 'hub');
+  session.phase = 'running';
+  await assert.rejects(manager.switch(selected.id, 'hub'), /授权已失效.*重新登录.*导入/);
+  assert.equal(session.phase, 'running');
+  assert.equal(manager.current('hub').account.id, previous.id);
+  assert.equal(manager.switchStatus.stage, 'checking');
+  assert.ok(!calls.some(call => call.write || ['stop', 'desktop-stop', 'launch'].includes(call)));
 });
 
 test('a client still reporting the old login retains its badge without rewriting a running client', async t => {

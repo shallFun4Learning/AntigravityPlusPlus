@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { readJson, writeJson } = require('./storage');
-const { resolveOAuthClient, requestToken } = require('./oauth');
+const { resolveOAuthClient, requestToken, aicodeGrant } = require('./oauth');
 
 const STORE_VERSION = 1;
 const TOKEN_REFRESH_SKEW_MS = 60 * 1000;
@@ -110,6 +110,7 @@ function normalizeIndex(value) {
         tokenExpiresAt: normalizeExpiry(account.tokenExpiresAt),
         projectId: cleanString(account.projectId),
         oauthClientKey: cleanString(account.oauthClientKey),
+        hasAicodeScope: typeof account.hasAicodeScope === 'boolean' ? account.hasAicodeScope : null,
         isGcpTos: account.isGcpTos === true,
         disabled: account.disabled === true,
         disabledReason: cleanString(account.disabledReason)
@@ -153,6 +154,7 @@ function validateInput(input) {
     idToken: cleanString(input?.idToken),
     projectId: cleanString(input?.projectId),
     oauthClientKey: cleanString(input?.oauthClientKey),
+    hasAicodeScope: typeof input.hasAicodeScope === 'boolean' ? input.hasAicodeScope : null,
     isGcpTos: input?.isGcpTos === true
   };
 }
@@ -229,6 +231,7 @@ class AccountStore {
       tokenExpiresAt: normalized.expiryTimestamp || account.tokenExpiresAt || 0,
       projectId: normalized.projectId || account.projectId || '',
       oauthClientKey: normalized.oauthClientKey || account.oauthClientKey || '',
+      hasAicodeScope: normalized.hasAicodeScope,
       isGcpTos: normalized.isGcpTos,
       disabled: false,
       disabledReason: ''
@@ -298,6 +301,7 @@ class AccountStore {
     if (token.expiryTimestamp) account.tokenExpiresAt = normalizeExpiry(token.expiryTimestamp);
     if (token.projectId) account.projectId = cleanString(token.projectId);
     if (token.oauthClientKey) account.oauthClientKey = cleanString(token.oauthClientKey);
+    account.hasAicodeScope = typeof token.hasAicodeScope === 'boolean' ? token.hasAicodeScope : null;
     if (token.isGcpTos !== undefined) account.isGcpTos = token.isGcpTos === true;
     account.disabled = false;
     account.disabledReason = '';
@@ -313,16 +317,20 @@ function tokenNeedsRefresh(account, secret) {
 }
 
 async function refreshAccessToken(account, secret, fetchImpl = globalThis.fetch, resolveClient = resolveOAuthClient) {
-  if (!cleanString(secret.refreshToken)) throw new Error('当前账号没有 refresh token');
+  if (!cleanString(secret.refreshToken)) throw new Error('当前账号无法刷新登录状态，请重新登录并完成授权。');
   const client = resolveClient(account?.oauthClientKey);
   const { response, payload } = await requestToken(client, {
     refresh_token: secret.refreshToken,
     grant_type: 'refresh_token'
   }, fetchImpl);
   if (!response.ok || !payload.access_token) {
+    if (payload.error === 'invalid_grant') {
+      throw new Error('当前授权已失效，请在 Antigravity 中重新登录并完成授权，然后在账号管理中重新导入当前登录。');
+    }
     throw new Error(payload.error_description || payload.error || `Token 刷新失败 (${response.status})`);
   }
   return {
+    hasAicodeScope: aicodeGrant(payload.scope),
     accessToken: payload.access_token,
     refreshToken: secret.refreshToken,
     idToken: cleanString(payload.id_token) || secret.idToken,

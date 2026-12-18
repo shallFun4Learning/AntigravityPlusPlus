@@ -219,6 +219,7 @@ function createOAuthLogin({
       const account = accountManager.add({
         email: identity.email,
         label: identity.label,
+        hasAicodeScope: token.hasAicodeScope,
         accessToken: token.accessToken,
         refreshToken: token.refreshToken,
         expiryTimestamp: token.expiryTimestamp,

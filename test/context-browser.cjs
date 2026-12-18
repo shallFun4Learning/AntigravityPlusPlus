@@ -11,9 +11,40 @@ const { CdpConnection } = require('../adapters/desktop/cdp');
 const { waitForBrowserPage } = require('./browser-ready.cjs');
 const { installContextWidget } = require('../features/context-widget');
 const { currentConversationId } = require('../features/conversation-context');
+const { installI18n, loadDictionary } = require('../features/i18n');
 const id = '11111111-1111-1111-1111-111111111111';
 const otherId = '22222222-2222-2222-2222-222222222222';
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
+
+async function checkSettingsTranslations(evaluate) {
+  const dictionary = loadDictionary(path.resolve(__dirname, '..'));
+  const result = await evaluate(`(async () => {
+    const root = document.createElement('section');
+    root.innerHTML = '<nav><button>Preferences</button><button>Agent</button><button title="System"><span>System</span></button>'
+      + '<div role="listbox"><span role="option">System</span></div></nav>'
+      + '<div><button>Light</button><button>Dark</button><button role="tab">System</button></div>'
+      + '<div><div>Preferences</div><div>Agent</div><div><span>System</span></div></div>'
+      + '<code>Agent</code><div data-testid="message-content">System</div>';
+    document.body.appendChild(root);
+    const original = root.outerHTML;
+    const renderer = (${installI18n.toString()})(window,document,${JSON.stringify(dictionary)},true);
+    const heading = document.createElement('h2');
+    heading.textContent = 'System';
+    root.appendChild(heading);
+    await Promise.resolve();
+    const values = [...root.querySelectorAll('nav button, [role=option], [role=tab], div > div > span, code, [data-testid], h2')]
+      .map(item => item.textContent);
+    values.push(root.querySelector('[title]').title);
+    renderer.dispose();
+    values.push(heading.textContent);
+    heading.remove();
+    values.push(root.outerHTML === original);
+    root.remove();
+    return values;
+  })()`);
+  assert.deepEqual(result, ['偏好设置', '智能体', '系统', '跟随系统', '跟随系统', '系统', 'Agent', 'System', '系统', '系统', 'System', true]);
+  console.log('PASS: settings sections, theme picker, dynamic heading, ignored content and localization rollback');
+}
 
 async function main() {
   const executable = process.argv.slice(2).find(arg => arg !== '--ide');
@@ -81,6 +112,7 @@ async function main() {
       assert.equal(await evaluate('calls.length'), 1, 'A new conversation requests quota statistics without a conversation ID');
       assert.equal(await evaluate('calls[0].type'), 'quota-metrics');
       await checkQuota();
+      await checkSettingsTranslations(evaluate);
     }
     await socket.command('Page.navigate', { url: ide ? pathToFileURL(fixtureFile).href : `http://127.0.0.1:${server.address().port}/c/${id}` });
     for (let attempt = 0; attempt < 50; attempt++) {

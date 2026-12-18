@@ -15,7 +15,7 @@
 
 Antigravity++ is an independent launcher for Antigravity desktop and IDE clients. Manage multiple accounts, import an existing local login, and switch accounts from one panel. Quota rings inside the Antigravity composer show the active model's remaining quota and reset times.
 
-It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.6**.
+It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.7**.
 
 ## Features
 
@@ -72,6 +72,8 @@ Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) o
 2. To add another account, select “添加账号”, then open or copy the generated link and complete Google authorization. The account is saved automatically after login.
 3. If it is not saved automatically, paste the full callback URL from the browser's address bar into the manual completion field and select “回填登录结果”. **Copy the URL shown after a successful login.**
 4. Select or search for an account on the left and check its email and target client on the right. Save your work, choose “切换并重启”, and confirm. The details pane shows progress or the reason for failure. The current account badge moves when the switch succeeds.
+
+After the client restarts, the launcher checks the signed-in email twice, two seconds apart. If it cannot confirm the login, check Antigravity. If the sign-in page reappears, sign in there, complete authorization, then return to account management and choose “导入当前登录”.
 
 Browser login and token refresh use the launcher's current proxy settings. By default, OAuth client configuration is read from the local Antigravity installation without writing its values to this repository; install the client and verify its path first. Advanced deployments can supply their own OAuth client through `ANTIGRAVITY_OAUTH_CLIENT_ID` and `ANTIGRAVITY_OAUTH_CLIENT_SECRET`.
 
@@ -143,7 +145,7 @@ The update manifest is stored in `update-manifest.json`. By default, it reads ve
 
 GitHub Actions verifies JavaScript modules, runs the full test suite, executes browser regression tests, and builds the Tauri application. A Release with complete application packages and SHA-256 checksums is published only after Windows x64, macOS Apple Silicon, and macOS Intel all succeed. A failure on any platform stops publication.
 
-- A push to `main` publishes a preview such as `v0.1.6-preview.<run-number>`, using the version from `package.json`.
+- A push to `main` publishes a preview such as `v0.1.7-preview.<run-number>`, using the version from `package.json`.
 - A manual workflow run on `main` also builds and publishes a preview.
 - A `v<version>` tag publishes the corresponding version. Versions with suffixes such as `beta` remain prereleases. The tag must match the versions in `package.json`, `package-lock.json`, the Tauri configuration, and Cargo.
 

@@ -87,6 +87,14 @@ assert.equal(dynamicNodes[1].nodeValue, '2 active conversations');
 const labels = [
   ['Hide from Sidebar', '从侧边栏隐藏'],
   ['Inbox', '收件箱'],
+  ['Agent', '智能体'],
+  ['Needs review', '待审核'],
+  ['Mute Tab', '将标签页静音'],
+  ['Unmute Tab', '取消标签页静音'],
+  ['Show tool arguments', '显示工具参数'],
+  ['Hide tool arguments', '隐藏工具参数'],
+  ['Fork in Current Folder', '在当前文件夹中派生对话'],
+  ['Fork in New Git Worktree', '在新 Git 工作树中派生对话'],
   ['2/5 steps. Show plan', '2/5 步 · 显示计划'],
   ['2/5 steps', '2/5 步'],
   ['Turn 2 of 7', '第 2/7 轮'],
@@ -113,6 +121,21 @@ window.__easyagI18n.dispose();
 assert.deepEqual(controls.map(control => control.nodeValue), labels.map(([original]) => original));
 assert.equal(input.getAttribute('aria-label'), 'Project: $&');
 assert.equal(input.getAttribute('title'), '2/2 steps');
+
+const section = new Element({ title: 'System' });
+section.previousElementSibling = { textContent: '智能体' };
+const systemHeader = text(' System ', section);
+const themeOption = text('System', body);
+nodes.push(systemHeader, themeOption);
+installI18n(window, document, dictionary, true);
+callbacks.at(-1).callback([{ type: 'attributes', target: section }]);
+assert.equal(systemHeader.nodeValue, ' 系统 ');
+assert.equal(section.getAttribute('title'), '系统');
+assert.equal(themeOption.nodeValue, '跟随系统');
+window.__easyagI18n.dispose();
+assert.equal(systemHeader.nodeValue, ' System ');
+assert.equal(section.getAttribute('title'), 'System');
+assert.equal(themeOption.nodeValue, 'System');
 
 installI18n(window, document, dictionary, true);
 const branch = new Element({}, true);

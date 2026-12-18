@@ -75,6 +75,7 @@ test('OAuth login generates a loopback URL and saves the account after callback'
           return {
             access_token: 'callback-access',
             refresh_token: 'callback-refresh',
+            scope: 'openid https://www.googleapis.com/auth/aicode',
             id_token: 'header.eyJlbWFpbCI6ImNhbGxiYWNrQGV4YW1wbGUuY29tIn0.signature',
             expires_in: 3600
           };
@@ -113,6 +114,9 @@ test('OAuth login generates a loopback URL and saves the account after callback'
   const completed = await waitForState(login, 'completed');
 
   assert.equal(completed.account.email, 'callback@example.com');
+  assert.equal(completed.account.hasAicodeScope, true);
+  assert.equal(auth.searchParams.get('scope').split(' ').includes('https://www.googleapis.com/auth/aicode'), false);
+  assert.ok(!JSON.stringify(completed.account).includes('googleapis.com'));
   assert.equal(completed.account.hasRefreshToken, true);
   assert.equal(store.list()[0].email, 'callback@example.com');
   assert.equal(store.getSecrets(store.list()[0].id).refreshToken, 'callback-refresh');
