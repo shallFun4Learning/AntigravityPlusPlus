@@ -50,6 +50,10 @@ function createApi(app) {
       }
       if (method === 'GET' && route === '/api/ping') { response.end('pong'); return; }
       if (method === 'GET' && route === '/api/status') return json(response, app.status());
+      if (method === 'POST' && route === '/api/refresh-sessions') {
+        await app.session.attachExisting();
+        return json(response, app.status());
+      }
       if (method === 'GET' && route === '/api/accounts') return json(response, app.accountManager.list());
       if (method === 'POST' && route === '/api/accounts/oauth/start') {
         const data = await readBody(request);
@@ -170,17 +174,12 @@ function createApi(app) {
         await app.configure({ [field]: targetPath });
         return json(response, { ok: true, path: targetPath, settings: app.settings.get(), status: app.status() });
       }
-      if (method === 'POST' && route === '/api/launch') {
-        if (app.accountManager.switchStatus?.state === 'working') throw new Error('正在切换账号，请稍候');
-        const { target } = await readBody(request);
-        const result = await app.session.launch(target);
-        return json(response, result, result.ok ? 200 : 409);
-      }
-      if (method === 'POST' && route === '/api/clean-and-launch') {
-        if (app.accountManager.switchStatus?.state === 'working') throw new Error('正在切换账号，请稍候');
-        const { target } = await readBody(request);
-        const result = await app.session.cleanAndLaunch(target);
-        return json(response, result, result.ok ? 200 : 409);
+      if (method === 'POST' && (route === '/api/launch' || route === '/api/clean-and-launch')) {
+        const { target = app.session.preferred() } = await readBody(request);
+        const pending = app.accountManager.switchStatus;
+        if (pending?.state === 'working' && pending.target === target) throw new Error('正在切换此客户端的账号，请稍候');
+        const result = route === '/api/launch' ? await app.session.launch(target) : await app.session.cleanAndLaunch(target);
+        return json(response, { ...result, sessions: app.session.states(), sessionRevision: app.session.revision }, result.ok ? 200 : 409);
       }
       if (method === 'POST' && route === '/api/update') {
         const data = await readBody(request);

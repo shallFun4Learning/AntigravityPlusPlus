@@ -8,7 +8,7 @@ function proxyVariables(port) {
 }
 
 function buildProxyLaunch(port, cdpPort, environment = process.env, enableProxy = true) {
-  const args = [
+  const args = cdpPort == null ? [] : [
     `--remote-debugging-port=${cdpPort}`,
     '--remote-debugging-address=127.0.0.1'
   ];

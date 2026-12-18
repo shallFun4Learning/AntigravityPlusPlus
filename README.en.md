@@ -53,17 +53,19 @@ Use “AG 内上下文” (context) and “AG 内模型用量” (model quota) o
 ### Launching and local proxy
 
 - Supports Antigravity desktop, IDE and macOS CLI clients, with automatic discovery of existing installations and custom paths.
-- The checkmark in the client selector shows which version you are viewing. You can browse IDE settings even if the IDE is missing. A notice explains its status, and viewing its settings leaves a running desktop session alone.
+- **Run all three clients side by side.** The highlighted tab shows which client you are viewing. Each tab displays its own status. Starting, restarting, or switching accounts affects only the selected client.
+- The launcher checks for sessions at startup and when its window regains focus. A desktop app or IDE opened elsewhere shows “待接管” until enhancements connect. To apply launch options such as the proxy, save your work and choose “重启并接管”. Only CLI sessions started by Antigravity++ are tracked.
 - Connects to your own local proxy on a per-process basis without TUN, with common port presets and custom port input.
-- Clearly displays the selected port and validates the 1–65535 range. Direct connections are also supported.
+- The proxy mode and port (1–65535) are shared across clients. Close all clients before changing them. Direct connections are also supported.
 - Offers a cleanup and restart action for process conflicts or leftover background processes.
 - Supports Windows and macOS; macOS packages are currently validated through a beta workflow.
 
 ### macOS Antigravity CLI
 
 1. Select **CLI 版** at the top of the workspace. The launcher looks for an existing `agy` first and also recognizes the official CLI installed by T3 Code. If discovery fails, choose a Google-signed CLI executable or a symlink to it under “网络设置 → 设置路径”. The launcher does not download, copy, or update the CLI.
-2. Pick a **working directory** or leave it blank to use the launcher's dedicated workspace. Set the proxy and click “启动 Antigravity CLI” to open a new macOS Terminal session. Turning the proxy off clears inherited proxy variables for that CLI process. System settings stay unchanged.
+2. **Working directory** shows the path and availability of your home directory (`~`) and T3 Code’s default worktree directory (`~/.t3/worktrees`). Click “使用” to select either one, or choose a project folder. Discovery only checks directory access. It never creates directories, reads project contents, or replaces your selection. Leave the field blank to use the launcher's dedicated workspace.
 3. Enable **终端状态栏** for the model, context used, and remaining five-hour and weekly quota. `↻` shows the time to reset. Only data reported by the CLI appears. Missing values remain unknown. The launcher uses a [session-only setting](https://antigravity.google/docs/cli/reference/) for the [status line](https://antigravity.google/docs/cli/statusline/). Turning it off keeps your original CLI settings. The script does not save its input.
+4. Click “启动 Antigravity CLI” to open a new macOS Terminal session. Turning the proxy off clears inherited proxy variables for that CLI process. System settings stay unchanged.
 
 **Save your work before switching accounts.** Only CLI sessions started by Antigravity++ can be restarted by the launcher. Close other CLI sessions first if they share the login file. Antigravity++ leaves T3 Code settings, accounts, and processes alone.
 

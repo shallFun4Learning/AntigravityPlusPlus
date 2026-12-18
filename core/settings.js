@@ -61,26 +61,22 @@ function createSettings(file) {
   };
 }
 
-function assertLaunchSettingsMutable(input, previous, phase) {
-  if (!['running', 'preparing', 'launching', 'cleaning'].includes(phase)) return;
-  if (input.port !== undefined && Number(input.port) !== previous.port) {
-    throw new Error('代理端口将在 AG 退出后才能修改');
+// targetApp only remembers a selection. Paths and CLI options follow their
+// owning session. The shared proxy must remain stable during any launch.
+function assertLaunchSettingsMutable(input, previous, phaseFor) {
+  const locked = target => ['running', 'preparing', 'launching', 'cleaning'].includes(
+    typeof phaseFor === 'function' ? phaseFor(target) : phaseFor
+  );
+  const changed = key => input[key] !== undefined && input[key] !== previous[key];
+  if (['hub', 'ide', 'cli'].some(locked)) {
+    if (input.port !== undefined && Number(input.port) !== previous.port) throw new Error('请在所有客户端退出后修改代理端口');
+    if (changed('enableProxy')) throw new Error('请在所有客户端退出后修改代理模式');
   }
-  if (input.enableProxy !== undefined && input.enableProxy !== previous.enableProxy) {
-    throw new Error('代理模式将在 AG 退出后才能修改');
+  if (locked('cli') && ['customCliPath', 'cliWorkingDirectory', 'enableCliStatusLine'].some(changed)) {
+    throw new Error('请在 CLI 退出后修改 CLI 设置');
   }
-  if (input.targetApp !== undefined && input.targetApp !== previous.targetApp) {
-    throw new Error('启动目标将在 AG 退出后才能修改');
-  }
-  for (const key of ['customCliPath', 'cliWorkingDirectory', 'enableCliStatusLine']) {
-    if (input[key] !== undefined && input[key] !== previous[key]) throw new Error('请在客户端退出后修改 CLI 设置');
-  }
-  if (input.customHubPath !== undefined && input.customHubPath !== previous.customHubPath) {
-    throw new Error('桌面版路径将在 AG 退出后才能修改');
-  }
-  if (input.customIdePath !== undefined && input.customIdePath !== previous.customIdePath) {
-    throw new Error('IDE 路径将在 AG 退出后才能修改');
-  }
+  if (locked('hub') && changed('customHubPath')) throw new Error('请在桌面版退出后修改路径');
+  if (locked('ide') && changed('customIdePath')) throw new Error('请在 IDE 退出后修改路径');
 }
 
 module.exports = { DEFAULTS, normalizeSettings, createSettings, assertLaunchSettingsMutable };

@@ -9,10 +9,10 @@ const { Session } = require('../core/session');
 const { writeJson } = require('../core/storage');
 const { loadDictionary } = require('../features/i18n');
 const { Updater } = require('../features/updater');
-const { CdpHub } = require('../adapters/desktop/cdp');
+const { CdpHub, clientCdpPort } = require('../adapters/desktop/cdp');
 const { rendererSource } = require('../adapters/desktop/renderer');
 const { createDesktopAdapter } = require('../adapters/desktop');
-const { createCliLauncher, validateWorkingDirectory } = require('../features/cli-launcher');
+const { createCliLauncher, validateWorkingDirectory, cliWorkingDirectoryOptions } = require('../features/cli-launcher');
 const { createCliAccounts } = require('../features/cli-accounts');
 const { createHost } = require('./host');
 const { createApi } = require('./api');
@@ -23,6 +23,7 @@ const { TranscriptContext } = require('../features/transcript-context');
 const { QuotaMonitor } = require('../features/quota-monitor');
 const { createProxyFetch } = require('../features/network');
 const { createOAuthLogin } = require('../features/oauth-login');
+const { SessionManager, TARGETS } = require('../core/session-manager');
 
 async function readCurrentIdentity({ target, targetInfo, signal }, activeClient) {
   const client = activeClient ?? new LanguageService({
@@ -50,58 +51,87 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
   const desktop = createDesktopAdapter(testMode, { cliLauncher });
   let dictionary = loadDictionary(rootDir, dataDir);
   const host = createHost({ native, testMode, events });
-  const languageService = new LanguageService({ profile: desktop.profile });
-  const contextMonitor = new ContextMonitor(languageService, {
-    fallback: new ConversationDbContext({ fallback: new TranscriptContext() })
-  });
-  const quotaMonitor = new QuotaMonitor(languageService);
+  const languageServices = {};
+  const contextMonitors = {};
+  const quotaMonitors = {};
   const accountStore = new AccountStore(dataDir);
   let session;
   let accountManager;
   let oauthLogin;
-  let lastStatus = '';
-  const cdp = new CdpHub({
-    profile: desktop.profile,
-    source: (binding, target) => rendererSource(dictionary, settings.get(), binding, target),
-    onMetrics: async (id, { quotaOnly, forceQuota } = {}) => {
-      const current = settings.get();
-      const running = session?.phase === 'running' && !testMode;
-      if (quotaOnly) {
-        const quota = running && current.enableQuotaMonitor
-          ? await quotaMonitor.sample(forceQuota)
-          : { state: 'unavailable', source: null, groups: [] };
-        return { conversationId: null, sampledAt: Date.now(), quota };
+  const cdpByTarget = {};
+  for (const targetId of ['hub', 'ide']) {
+    const targetInfo = desktop.resolveTarget(targetId, settings.get());
+    let lastStatus;
+    const languageService = new LanguageService({ profile: targetInfo.profile, target: targetId });
+    const contextMonitor = new ContextMonitor(languageService, {
+      fallback: new ConversationDbContext({ fallback: new TranscriptContext() })
+    });
+    const quotaMonitor = new QuotaMonitor(languageService);
+    languageServices[targetId] = languageService;
+    contextMonitors[targetId] = contextMonitor;
+    quotaMonitors[targetId] = quotaMonitor;
+    cdpByTarget[targetId] = new CdpHub({
+      profile: targetInfo.profile,
+      port: clientCdpPort(targetId),
+      target: targetId,
+      source: (binding, target) => rendererSource(dictionary, settings.get(), binding, target),
+      onMetrics: async (id, { quotaOnly, forceQuota } = {}) => {
+        const current = settings.get();
+        const running = session?.forTarget(targetId)?.phase === 'running' && !testMode;
+        if (quotaOnly) {
+          const quota = running && current.enableQuotaMonitor
+            ? await quotaMonitor.sample(forceQuota)
+            : { state: 'unavailable', source: null, groups: [] };
+          return { conversationId: null, sampledAt: Date.now(), quota };
+        }
+        if (running && current.enableContextMonitor && id) return contextMonitor.sample(id);
+        return { conversationId: id, state: 'unavailable', context: null, speed: null };
+      },
+      onStop: () => {
+        contextMonitor.reset();
+        quotaMonitor.reset();
+        languageService.reset();
+      },
+      onStatus: status => {
+        const key = JSON.stringify([status.cdpSockets, status.cdpTargets, status.cdpError, status.cdpPort]);
+        if (lastStatus === key) return;
+        lastStatus = key;
+        session.publish();
       }
-      if (running && current.enableContextMonitor && id) return contextMonitor.sample(id);
-      return { conversationId: id, state: 'unavailable', context: null, speed: null };
-    },
-    onStop: () => {
-      contextMonitor.reset();
-      quotaMonitor.reset();
-      languageService.reset();
-    },
-    onStatus: status => {
-      const key = JSON.stringify([status.cdpSockets, status.cdpTargets, status.cdpError]);
-      if (key === lastStatus) return;
-      lastStatus = key;
-      events.publish({ status: status.cdpSockets ? '增强功能已连接' : '等待连接', ...session.snapshot(), ...status });
+    });
+  }
+  const sessionMap = {};
+  for (const targetId of TARGETS) {
+    if (targetId === 'cli' && process.platform !== 'darwin') continue;
+    sessionMap[targetId] = new Session({
+      settings, desktop, cdp: cdpByTarget[targetId] || null, events, host, testMode, targetId,
+      onStart: ({ target, pid }) => {
+        const languageService = languageServices[targetId];
+        if (languageService) {
+          languageService.reset();
+          languageService.profile = target.profile;
+          languageService.target = target.id;
+          languageService.parentPid = pid;
+        }
+        contextMonitors[targetId]?.reset();
+        quotaMonitors[targetId]?.reset();
+      }
+    });
+  }
+  session = new SessionManager({
+    sessions: sessionMap, settings, desktop, events,
+    canAttach: target => {
+      const pending = accountManager?.switchStatus;
+      return pending?.state !== 'working' || pending.target !== target;
     }
   });
-  session = new Session({ settings, desktop, cdp, events, host, testMode, onStart: ({ target, pid }) => {
-    languageService.reset();
-    languageService.profile = target.profile;
-    languageService.target = target.id;
-    languageService.parentPid = pid;
-    cdp.pinnedPort = Boolean(pid);
-    contextMonitor.reset();
-    quotaMonitor.reset();
-  } });
+  const refreshRenderers = () => Promise.all(Object.values(cdpByTarget).map(item => item.refresh()));
   const updater = new Updater({
     rootDir, dataDir, settings, events,
     ...(fetchBytes ? { fetchBytes } : {}),
     onDictionaryUpdated: async () => {
       dictionary = loadDictionary(app.rootDir, dataDir);
-      await cdp.refresh();
+      await refreshRenderers();
       const count = Object.keys(dictionary).length;
       events.publish({ dictEntries: count, ...updater.currentState() });
       return count;
@@ -112,22 +142,23 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
   });
   let closing;
   const app = {
-    rootDir, dataDir, events, settings, desktop, host, cdp, session, contextMonitor, quotaMonitor, updater,
+    rootDir, dataDir, events, settings, desktop, host, session, cdpByTarget, contextMonitors, quotaMonitors, updater,
     accountManager: null,
     oauthLogin: null,
     status() {
       const currentSettings = settings.get();
       const allTargets = desktop.discoverAllTargets ? desktop.discoverAllTargets(currentSettings) : {};
-      const active = session.activeTarget || (desktop.resolveTarget ? desktop.resolveTarget(currentSettings.targetApp, currentSettings) : { id: 'hub', name: 'Antigravity' });
+      const snapshot = session.snapshot(allTargets);
+      const active = allTargets[snapshot.activeTarget];
       const bothInstalled = Boolean(allTargets.hub?.exists && allTargets.ide?.exists);
       const accounts = accountManager?.list() || { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } };
       return {
-        ...currentSettings, ...session.snapshot(), ...cdp.status, ...updater.currentState(),
+        ...currentSettings, ...cdpByTarget[active.id]?.status, ...snapshot, ...updater.currentState(),
+        cdpByTarget: Object.fromEntries(Object.entries(cdpByTarget).map(([id, value]) => [id, value.status])),
+        ...(allTargets.cli ? { cliWorkingDirectoryOptions: cliWorkingDirectoryOptions({ home: cliLauncher.home }) } : {}),
         dictEntries: Object.keys(dictionary).length,
         capabilities: active.capabilities || desktop.capabilities,
         targets: allTargets,
-        activeTarget: active.id,
-        targetName: active.name,
         bothInstalled,
         accounts,
         accountSwitch: accountManager?.switchStatus || null,
@@ -136,29 +167,35 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
     },
     async reloadDictionary() {
       dictionary = loadDictionary(rootDir, dataDir);
-      await cdp.refresh();
+      await refreshRenderers();
       const count = Object.keys(dictionary).length;
       events.publish({ dictEntries: count });
       return { ok: true, dictEntries: count };
     },
     async configure(input, { switching = false } = {}) {
-      const previous = settings.get();
-      if (!switching && accountManager?.switchStatus?.state === 'working') throw new Error('正在切换账号，请稍候');
-      assertLaunchSettingsMutable(input, previous, session.phase);
+      const assertMutable = () => {
+        const pending = accountManager?.switchStatus;
+        const changing = !switching && pending?.state === 'working' ? pending.target : null;
+        const phaseFor = id => id === changing ? 'preparing' : session.forTarget(id)?.phase;
+        assertLaunchSettingsMutable(input, settings.get(), phaseFor);
+      };
+      assertMutable();
       if (input.targetApp === 'cli' && process.platform !== 'darwin') throw new Error('CLI 暂仅支持 macOS');
       if (typeof input.cliWorkingDirectory === 'string' && input.cliWorkingDirectory.trim()) {
         validateWorkingDirectory(input.cliWorkingDirectory.trim());
       }
       if (typeof input.customCliPath === 'string' && input.customCliPath.trim() && !testMode) {
         await cliLauncher.verifyExecutable(input.customCliPath.trim());
-        assertLaunchSettingsMutable(input, settings.get(), session.phase);
+        assertMutable();
       }
+      const previous = settings.get();
       const next = settings.update(input);
       const contextChanged = next.enableContextMonitor !== previous.enableContextMonitor;
       const quotaChanged = next.enableQuotaMonitor !== previous.enableQuotaMonitor;
-      if (contextChanged) contextMonitor.reset();
-      if (quotaChanged) quotaMonitor.reset();
-      if (contextChanged || quotaChanged || next.enableI18n !== previous.enableI18n) await cdp.refresh();
+      if (contextChanged) Object.values(contextMonitors).forEach(item => item.reset());
+      if (quotaChanged) Object.values(quotaMonitors).forEach(item => item.reset());
+      if (contextChanged || quotaChanged) await refreshRenderers();
+      else if (next.enableI18n !== previous.enableI18n) await cdpByTarget.hub.refresh();
       if (next.enableI18n !== previous.enableI18n) events.log('I18N', next.enableI18n ? '汉化已开启' : '汉化已关闭，原文已恢复', 'tag-i18n');
       if (contextChanged) events.log('SYSTEM', next.enableContextMonitor ? '上下文圆环已开启' : '上下文圆环已关闭', 'tag-proxy');
       if (quotaChanged) events.log('SYSTEM', next.enableQuotaMonitor ? '模型用量圆环已开启' : '模型用量圆环已关闭', 'tag-proxy');
@@ -193,7 +230,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       events.log('SYSTEM', `Antigravity++ 桌面内核就绪，已载入 ${Object.keys(dictionary).length} 条汉化词条`, 'tag-proxy');
       if (process.env.EASYAG_READY_FILE) writeJson(process.env.EASYAG_READY_FILE, { port, pid: process.pid });
       if (!native && !testMode) host.open(`http://127.0.0.1:${port}`);
-      void session.attachExisting().catch(error => events.log('SYSTEM', error.message, 'tag-warn'));
+      void session.attachExisting();
       return port;
     },
     close(reason) {
@@ -220,7 +257,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
     events,
     configure: input => app.configure(input, { switching: true }),
     cliAccounts,
-    identityReader: input => readCurrentIdentity(input, input.signal ? languageService : undefined),
+    identityReader: input => readCurrentIdentity(input, input.signal ? languageServices[input.target] : undefined),
     resolveOAuthClient: resolveAccountClient,
     fetchImpl: networkFetch
   });

@@ -36,6 +36,7 @@ const runtimeFiles = [
   'core/accounts.js',
   'core/oauth.js',
   'core/session.js',
+  'core/session-manager.js',
   'core/settings.js',
   'core/storage.js',
   'features/antigravity-credentials.js',

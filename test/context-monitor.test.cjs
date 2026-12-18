@@ -476,20 +476,20 @@ test('the application samples and clears only the requested enabled monitor', as
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const app = createApplication({ rootDir: path.resolve(__dirname, '..'), dataDir: dir });
   // No server or session is started. Only these two synthetic samplers are callable.
-  app.session.phase = 'running';
+  app.session.forTarget('hub').phase = 'running';
   const samples = [], resets = [];
-  app.contextMonitor.sample = async () => { samples.push('context'); return { conversationId: id }; };
-  app.quotaMonitor.sample = async () => { samples.push('quota'); return { groups: [] }; };
-  app.contextMonitor.reset = () => resets.push('context');
-  app.quotaMonitor.reset = () => resets.push('quota');
+  app.contextMonitors.hub.sample = async () => { samples.push('context'); return { conversationId: id }; };
+  app.quotaMonitors.hub.sample = async () => { samples.push('quota'); return { groups: [] }; };
+  app.contextMonitors.hub.reset = () => resets.push('context');
+  app.quotaMonitors.hub.reset = () => resets.push('quota');
   for (const context of [true, false]) for (const quota of [true, false]) {
     const old = app.settings.get();
     await app.configure({ enableContextMonitor: context, enableQuotaMonitor: quota });
     assert.deepEqual(resets.splice(0), [
       ...(old.enableContextMonitor !== context ? ['context'] : []), ...(old.enableQuotaMonitor !== quota ? ['quota'] : [])
     ]);
-    await app.cdp.onMetrics(id, { quotaOnly: false });
-    await app.cdp.onMetrics(null, { quotaOnly: true });
+    await app.cdpByTarget.hub.onMetrics(id, { quotaOnly: false });
+    await app.cdpByTarget.hub.onMetrics(null, { quotaOnly: true });
     assert.deepEqual(samples.splice(0), [...(context ? ['context'] : []), ...(quota ? ['quota'] : [])]);
   }
 });

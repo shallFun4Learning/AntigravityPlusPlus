@@ -96,6 +96,7 @@ function discoverCli(customPath = '', {
   const appExe = installed || (isExecutable(fallback) && fallback) || standard;
   const exists = supported && isExecutable(appExe);
   return {
+    installSource: !exists ? null : explicit ? 'custom' : installed ? 'system' : 't3',
     id: 'cli', name: 'Antigravity CLI', label: 'CLI 版', fullName: 'Antigravity CLI',
     appDir: path.dirname(appExe), appExe, exists, isCustom: Boolean(customPath),
     capabilities: { cdp: false, metrics: false, i18n: false, cli: true, statusLine: true }
@@ -296,15 +297,11 @@ async function desktopRunning(target = 'hub', settings = {}, { list = listTarget
 
 async function detectRunningTarget(preferred = 'auto', settings = {}) {
   if (preferred === 'cli') return null;
+  if (preferred === 'ide' || preferred === 'hub') {
+    const target = discoverDesktop(preferred, settings);
+    return target.exists && await desktopRunning(target, settings) ? target : null;
+  }
   const targets = discoverAllTargets(settings);
-  if (preferred === 'ide') {
-    if (await desktopRunning(targets.ide, settings)) return targets.ide;
-    return null;
-  }
-  if (preferred === 'hub') {
-    if (await desktopRunning(targets.hub, settings)) return targets.hub;
-    return null;
-  }
   if (await desktopRunning(targets.hub, settings)) return targets.hub;
   if (await desktopRunning(targets.ide, settings)) return targets.ide;
   return null;

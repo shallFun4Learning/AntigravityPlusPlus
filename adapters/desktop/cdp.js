@@ -16,6 +16,14 @@ function parseCdpPort(value, fallback = 9333) {
   return Number.isInteger(number) && number > 0 && number <= 65535 ? number : fallback;
 }
 
+// The port probe closes before Electron binds. Give concurrent launches
+// disjoint ranges, even when the configured base is close to 65535.
+function clientCdpPort(target, configured = process.env.EASYAG_CDP_PORT) {
+  const base = parseCdpPort(configured);
+  if (target !== 'ide') return base;
+  return base + CDP_FALLBACK_SPAN * 2 - 1 <= 65535 ? base + CDP_FALLBACK_SPAN : base - CDP_FALLBACK_SPAN;
+}
+
 function getJson(url, timeoutMs = 2500) {
   return new Promise((resolve, reject) => {
     const request = http.get(url, response => {
@@ -245,14 +253,14 @@ class CdpHub {
   }
 
   async findTargets() {
-    const activePort = this.readActivePort();
-    const candidates = this.pinnedPort
-      ? [this.port, ...(activePort && activePort !== this.port ? [activePort] : [])]
-      : [...(activePort && activePort !== this.port ? [activePort] : []), this.port];
+    const activePort = this.pinnedPort ? null : this.readActivePort();
+    const candidates = activePort && activePort !== this.port ? [activePort, this.port] : [this.port];
     let lastError;
     for (const port of candidates) {
       try {
-        return await this.queryTargetsOnPort(port);
+        const targets = await this.queryTargetsOnPort(port);
+        // A stale profile can refer to the other client and yield no matching page.
+        if (targets.length || port === this.port) return targets;
       } catch (error) {
         lastError = error;
       }
@@ -432,9 +440,9 @@ class CdpHub {
     await this.tickPromise;
     await Promise.allSettled([...this.sessions.values()].map(connection => this.detach(connection)));
     this.sessions.clear();
-    Object.assign(this.status, { cdpTargets: 0, cdpSockets: 0, cdpLoopRunning: false });
+    Object.assign(this.status, { cdpTargets: 0, cdpSockets: 0, cdpLoopRunning: false, cdpError: '' });
     this.onStatus({ ...this.status });
   }
 }
 
-module.exports = { CdpConnection, CdpHub, validTarget, getJson, probeCdpPort, findAvailableCdpPort };
+module.exports = { CdpConnection, CdpHub, validTarget, getJson, probeCdpPort, findAvailableCdpPort, clientCdpPort };

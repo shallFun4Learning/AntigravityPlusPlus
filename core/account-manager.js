@@ -75,11 +75,18 @@ function createAccountManager({
   }
 
   function checkSession(target) {
-    if (session.closed) throw new Error('Antigravity++ 正在退出');
-    if (['preparing', 'launching', 'cleaning'].includes(session.phase)) throw new Error('请等待客户端操作完成');
-    if (session.phase === 'running' && session.activeTarget?.id && session.activeTarget.id !== target) {
-      throw new Error('另一个客户端正在运行，请先退出后再切换账号');
+    const targetSession = sessionFor(target);
+    if (session.closed || targetSession.closed) throw new Error('Antigravity++ 正在退出');
+    if (targetSession.activeTarget && targetSession.activeTarget.id !== target) {
+      throw new Error('另一个客户端正在运行，已取消对错误会话的操作');
     }
+    if (['preparing', 'launching', 'cleaning'].includes(targetSession.phase)) throw new Error('请等待客户端操作完成');
+  }
+
+  function sessionFor(target) {
+    const selected = session.forTarget ? session.forTarget(target) : session;
+    if (!selected) throw new Error('当前环境不支持此客户端');
+    return selected;
   }
 
   function requireCli(info) {
@@ -97,9 +104,10 @@ function createAccountManager({
   }
 
   async function verifyLogin(target, info, account, previous) {
-    const generation = session.generation;
-    const sameSession = () => session.phase === 'running' && generation === session.generation
-      && (!session.activeTarget || session.activeTarget.id === target);
+    const targetSession = sessionFor(target);
+    const generation = targetSession.generation;
+    const sameSession = () => targetSession.phase === 'running' && generation === targetSession.generation
+      && (!targetSession.activeTarget || targetSession.activeTarget.id === target);
     const controller = new AbortController();
     const { signal } = controller;
     const timeout = setTimeout(() => controller.abort(), verificationTimeout);
@@ -135,7 +143,7 @@ function createAccountManager({
     }
     if (!sameSession()) observed = '';
     if (!observed || observed !== previous?.email?.trim().toLowerCase()) store.clearCurrent(target);
-    session.host?.show?.();
+    targetSession.host?.show?.();
     if (!observed && sameSession() && target === 'hub' && account.hasAicodeScope === false) {
       throw new Error('未能核实登录状态。上次授权结果未包含 aicode 权限。若已退回登录页，请在 Antigravity 中重新登录并授权，再导入当前登录。');
     }
@@ -162,7 +170,7 @@ function createAccountManager({
       store.setCurrent(previous.id, target);
       await configure({ targetApp: target });
       if (relaunch && targetInfo(target).exists) {
-        const launchResult = await session.launch();
+        const launchResult = await sessionFor(target).launch(target);
         if (!launchResult.ok) {
           events.log('ACCOUNT', `旧账号已恢复，但重新启动失败: ${launchResult.error}`, 'tag-alert');
         }
@@ -272,15 +280,16 @@ function createAccountManager({
         const targetWasRunning = await desktop.running(info);
         checkSession(target);
         checkCliTarget();
-        const sessionWasRunning = session.phase === 'running';
+        const targetSession = sessionFor(target);
+        const sessionWasRunning = targetSession.phase === 'running';
         wasRunning = sessionWasRunning || targetWasRunning;
         if (wasRunning) advance('stopping');
         if (sessionWasRunning) {
-          const stopped = await session.stopOnly(target);
+          const stopped = await targetSession.stopOnly(target);
           if (!stopped.ok) throw Object.assign(new Error(stopped.error), { code: stopped.code || 'STOP_FAILED' });
         } else if (targetWasRunning) {
           if (!desktop.stop) throw Object.assign(new Error('当前环境不支持自动退出 Antigravity'), { code: 'STOP_FAILED' });
-          const stopped = await desktop.stop(target, { cancelled: () => false });
+          const stopped = await desktop.stop(info, { cancelled: () => session.closed || targetSession.closed });
           if (!stopped?.ok) throw Object.assign(new Error('Antigravity 未能退出，请稍后重试'), { code: 'STOP_FAILED' });
         }
         if (await desktop.running(info)) {
@@ -301,7 +310,7 @@ function createAccountManager({
         if (info.exists || wasRunning) {
           advance('launching');
           checkCliTarget();
-          launchResult = await session.launch(target);
+          launchResult = await targetSession.launch(target);
           if (!launchResult.ok) {
             throw Object.assign(new Error(launchResult.error), { code: launchResult.code || 'LAUNCH_FAILED' });
           }
@@ -311,15 +320,15 @@ function createAccountManager({
           launchResult = { ...launchResult, launched: true };
           advance('verifying');
           if (target === 'cli') {
-            const generation = session.generation;
+            const generation = targetSession.generation;
             const emailVerified = await stagedCredentials.confirm();
-            if (!await desktop.running(info) || session.closed || session.phase !== 'running'
-              || session.generation !== generation || session.activeTarget?.id !== 'cli') {
+            if (!await desktop.running(info) || targetSession.closed || targetSession.phase !== 'running'
+              || targetSession.generation !== generation || targetSession.activeTarget?.id !== 'cli') {
               throw new Error('CLI 会话已退出或发生变化，无法核实登录账号。');
             }
             if (!emailVerified) {
               store.clearCurrent(target);
-              session.host?.show?.();
+              targetSession.host?.show?.();
               updateSwitch(target, accountId, 'complete', 'done', { launched: true, emailVerified: false });
               events.log('ACCOUNT', 'CLI 已登录，未返回邮箱，请在终端中核对账号。', 'tag-warn');
               return publicResult(prepared.account, {
@@ -354,7 +363,7 @@ function createAccountManager({
               undoCredentials?.();
               if (wasRunning && !session.closed && undoCredentials) {
                 checkCliTarget();
-                const restarted = await session.launch('cli');
+                const restarted = await sessionFor('cli').launch('cli');
                 if (!restarted.ok) throw new Error('原登录已恢复，但未能重新启动 CLI。');
               } else if (!wasRunning && original.targetApp && original.targetApp !== target && !session.closed) {
                 await configure({ targetApp: original.targetApp });
@@ -362,12 +371,12 @@ function createAccountManager({
             }
           } else if (target === 'cli' && failedAt === 'verifying') {
             store.clearCurrent(target);
-            session.host?.show?.();
+            sessionFor(target).host?.show?.();
           }
         } catch (restoreError) {
           if (target === 'cli') {
             try { store.clearCurrent(target); } catch { /* The index may be unwritable. */ }
-            session.host?.show?.();
+            sessionFor(target).host?.show?.();
           }
           error = new Error(`${error.message}。自动恢复未完成。${restoreError.message}`);
           events.log('ACCOUNT', error.message, 'tag-alert');
@@ -380,7 +389,9 @@ function createAccountManager({
     async remove(accountId) {
       if (switchStatus?.state === 'working') throw new Error('正在切换账号，请等待本次操作完成');
       const account = store.get(accountId);
-      if (session.phase !== 'idle' && Object.values(store.currentIds()).includes(accountId)) {
+      const runningForAccount = Object.entries(store.currentIds()).some(([target, id]) => id === accountId
+        && ['preparing', 'launching', 'cleaning', 'running'].includes((session.forTarget ? session.forTarget(target) : session)?.phase));
+      if (runningForAccount) {
         throw new Error('当前账号正在使用，请先退出 Antigravity 后再删除');
       }
       store.remove(accountId);

@@ -49,6 +49,23 @@ function validateWorkingDirectory(cwd) {
   } catch { throw new Error('请选择可访问的 CLI 工作目录，或填写目录的绝对路径。'); }
 }
 
+function inspectWorkingDirectory(pathname) {
+  try {
+    return { path: validateWorkingDirectory(pathname), accessible: true };
+  } catch {
+    return { path: pathname, accessible: false };
+  }
+}
+
+// Read-only discovery. T3 Code remains outside the launcher's management
+// scope. Its worktree root is only offered when it already exists.
+function cliWorkingDirectoryOptions({ home = os.homedir() } = {}) {
+  return {
+    system: inspectWorkingDirectory(home),
+    t3: inspectWorkingDirectory(path.join(home, '.t3', 'worktrees'))
+  };
+}
+
 function cliEnvironment(home, settings, base = process.env) {
   const env = { ...base };
   const proxy = proxyVariables(settings.port);
@@ -196,4 +213,7 @@ if (require.main === module) {
   catch { process.stderr.write('CLI 启动请求已失效，请在 Antigravity++ 中重试。\n'); process.exitCode = 1; }
 }
 
-module.exports = { createCliLauncher, cliEnvironment, cliArgs, verifyCliExecutable, validateWorkingDirectory };
+module.exports = {
+  createCliLauncher, cliEnvironment, cliArgs, verifyCliExecutable,
+  validateWorkingDirectory, cliWorkingDirectoryOptions
+};

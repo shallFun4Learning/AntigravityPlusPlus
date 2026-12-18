@@ -2,8 +2,8 @@ const { spawn } = require('node:child_process');
 const { buildProxyLaunch } = require('../features/proxy');
 
 class Session {
-  constructor({ settings, desktop, cdp, events, host, testMode = false, spawnProcess = spawn, onStart = () => {} }) {
-    Object.assign(this, { settings, desktop, cdp, events, host, testMode, spawnProcess, onStart });
+  constructor({ settings, desktop, cdp, events, host, testMode = false, spawnProcess = spawn, onStart = () => {}, targetId = null, onChange }) {
+    Object.assign(this, { settings, desktop, cdp, events, host, testMode, spawnProcess, onStart, targetId, onChange });
     this.phase = 'idle';
     this.child = null;
     this.closed = false;
@@ -13,33 +13,44 @@ class Session {
 
   resolveTarget(requested) {
     const settings = this.settings.get();
+    const preferred = requested || this.targetId || settings.targetApp;
     if (this.desktop?.resolveTarget) {
-      return this.desktop.resolveTarget(requested || settings.targetApp, settings);
+      return this.desktop.resolveTarget(preferred, settings);
     }
-    const target = this.desktop?.locate ? this.desktop.locate(requested || 'hub', settings) : { exists: true, appExe: 'Antigravity' };
+    const target = this.desktop?.locate ? this.desktop.locate(preferred || 'hub', settings) : { exists: true, appExe: 'Antigravity' };
     return { id: target.id || 'hub', name: target.appName || target.name || 'Antigravity', ...target };
   }
 
-  snapshot() {
-    const target = this.activeTarget || this.resolveTarget();
+  snapshot(info) {
+    const target = this.activeTarget || info || (this.targetId ? { id: this.targetId } : this.resolveTarget());
+    const running = this.phase === 'running';
+    const connected = running && Boolean(this.cdp?.status?.cdpSockets);
+    // External desktop processes are only observed until the renderer connects.
+    // The CLI adapter only reports sessions owned by our terminal helper.
     return {
       phase: this.phase,
-      clientRunning: this.phase === 'running',
+      clientRunning: running,
+      managed: running && (target.id === 'cli' || Boolean(this.child) || connected),
+      source: running ? (this.child ? 'launched' : 'attached') : null,
+      cdpSockets: connected ? this.cdp.status.cdpSockets : 0,
+      cdpLoopRunning: running && Boolean(this.cdp?.status?.cdpLoopRunning),
+      cdpError: running ? this.cdp?.status?.cdpError || '' : '',
       pid: this.child?.pid || null,
       activeTarget: target.id || 'hub',
-      targetName: target.name || 'Antigravity'
+      targetName: target.name || ({ hub: 'Antigravity', ide: 'Antigravity IDE', cli: 'Antigravity CLI' })[target.id]
     };
   }
 
   change(phase) {
     this.phase = phase;
-    this.events.publish(this.snapshot());
+    if (this.onChange) this.onChange();
+    else this.events.publish(this.snapshot());
   }
 
   async launch(requested) {
     if (this.closed) return { ok: false, error: 'Antigravity++ 正在退出' };
     if (requested !== undefined && !['hub', 'ide', 'cli'].includes(requested)) return { ok: false, error: '未知的客户端' };
-    if (requested && this.activeTarget && this.activeTarget.id !== requested) {
+    if (requested && ((this.targetId && this.targetId !== requested) || (this.activeTarget && this.activeTarget.id !== requested))) {
       return { ok: false, error: '另一个客户端正在使用中', code: 'TARGET_CHANGED' };
     }
     if (this.phase === 'running') return { ok: true, alreadyRunning: true };
@@ -48,10 +59,14 @@ class Session {
     this.change('preparing');
     try {
       const target = this.resolveTarget(requested);
+      if (this.targetId && target.id !== this.targetId) throw Object.assign(new Error('客户端与会话不匹配'), { code: 'TARGET_CHANGED' });
       if (!target.exists) throw Object.assign(new Error(`未找到 ${target.name}: ` + target.appExe), { code: 'TARGET_NOT_FOUND' });
       const isRunning = await this.desktop.running(target);
-      if (isRunning) throw Object.assign(new Error(`检测到已有 ${target.name} 进程，请先退出；如窗口已经关闭，可清理后重新启动。`), { code: 'PROCESS_CONFLICT' });
       if (this.closed || generation !== this.generation) throw new Error('启动已取消');
+      if (isRunning) {
+        this.observe(target);
+        return { ok: false, code: 'PROCESS_CONFLICT', error: `${target.name} 已在运行。如需重新启动，请先保存工作。` };
+      }
       const settings = this.settings.get();
       this.activeTarget = target;
       if (target.id === 'cli') {
@@ -71,13 +86,15 @@ class Session {
       this.change('launching');
       const portInfo = target.capabilities?.cdp !== false && this.cdp?.preparePort
         ? await this.cdp.preparePort()
-        : { port: this.cdp.port, fallbackFrom: null, occupier: '', exhausted: false };
+        : { port: this.cdp?.port, fallbackFrom: null, occupier: '', exhausted: false };
       if (portInfo.fallbackFrom) {
         this.events.log('SYSTEM', `CDP 端口 ${portInfo.fallbackFrom} 已被占用（${portInfo.occupier}），已自动切换至 ${portInfo.port}`, 'tag-warn');
       } else if (portInfo.exhausted) {
         this.events.log('SYSTEM', `CDP 端口 ${portInfo.port}-${portInfo.maxPort} 均被占用，汉化与上下文监控可能不可用`, 'tag-alert');
       }
-      const launch = buildProxyLaunch(settings.port, portInfo.port, process.env, settings.enableProxy);
+      if (this.closed || generation !== this.generation) throw new Error('启动已取消');
+      const withCdp = target.capabilities?.cdp !== false && !portInfo.exhausted;
+      const launch = buildProxyLaunch(settings.port, withCdp ? portInfo.port : null, process.env, settings.enableProxy);
       const child = this.spawnProcess(target.appExe, launch.args, {
         env: launch.env, detached: false, stdio: 'ignore', windowsHide: false
       });
@@ -97,11 +114,11 @@ class Session {
       if (child.exitCode !== null && child.exitCode !== undefined) throw new Error(`${target.name} 启动后立即退出`);
       this.onStart({ target, pid: child.pid });
       this.change('running');
-      if (target.capabilities?.cdp !== false) {
+      if (withCdp) {
         this.cdp.start();
       }
       const netMsg = settings.enableProxy ? `本地代理 127.0.0.1:${settings.port}` : '直连网络';
-      const cdpMsg = target.capabilities?.cdp !== false ? '，增强功能正在连接' : '';
+      const cdpMsg = withCdp ? '，增强功能正在连接' : '';
       this.events.log('SYSTEM', `${target.name} 已启动（${netMsg}）${cdpMsg}`, 'tag-proxy');
       this.host.hide();
       return { ok: true, target: target.id };
@@ -197,16 +214,26 @@ class Session {
     }
   }
 
-  async attachExisting() {
-    if (this.closed || this.phase !== 'idle' || this.testMode) return;
+  async attachExisting(requested, canAttach = () => true) {
+    if (this.closed || this.testMode || !['idle', 'error'].includes(this.phase) || !canAttach()) return;
     const settings = this.settings.get();
+    const generation = this.generation;
     let runningTarget = null;
     if (this.desktop?.detectRunningTarget) {
-      runningTarget = await this.desktop.detectRunningTarget(settings.targetApp, settings);
-    } else if (await this.desktop?.running()) {
-      runningTarget = this.resolveTarget();
+      runningTarget = await this.desktop.detectRunningTarget(requested || this.targetId || settings.targetApp, settings);
+    } else {
+      const candidate = this.resolveTarget(requested);
+      if (await this.desktop?.running(candidate)) runningTarget = candidate;
     }
-    if (!runningTarget || this.closed || this.phase !== 'idle') return;
+    if (!runningTarget || this.closed || generation !== this.generation || !canAttach()) return;
+    if ((this.targetId && runningTarget.id !== this.targetId) || (requested && requested !== runningTarget.id)) return;
+    const pathKey = { hub: 'customHubPath', ide: 'customIdePath', cli: 'customCliPath' }[runningTarget.id];
+    if (settings[pathKey] !== this.settings.get()[pathKey]) return;
+    this.generation++;
+    this.observe(runningTarget);
+  }
+
+  observe(runningTarget) {
     this.activeTarget = runningTarget;
     if (runningTarget.id !== 'cli') {
       if (runningTarget.profile && this.cdp) this.cdp.profile = runningTarget.profile;
@@ -214,8 +241,8 @@ class Session {
       this.onStart({ target: runningTarget, pid: null });
     }
     this.change('running');
-    if (runningTarget.capabilities?.cdp !== false) this.cdp.start();
-    this.events.log('SYSTEM', `已连接现有 ${runningTarget.name} 实例`, 'tag-proxy');
+    if (runningTarget.id !== 'cli' && runningTarget.capabilities?.cdp !== false) this.cdp.start();
+    this.events.log('SYSTEM', `检测到 ${runningTarget.name} 正在运行`, 'tag-proxy');
     this.monitorTarget(runningTarget);
   }
 
@@ -228,6 +255,10 @@ class Session {
       try {
         const running = await this.desktop.running(runningTarget);
         if (monitorGeneration === this.generation && !this.closed && !running) await this.finish(`${runningTarget.name} 已关闭`);
+      } catch (error) {
+        if (monitorGeneration === this.generation && !this.closed) {
+          this.events.log('SYSTEM', `无法检查 ${runningTarget.name} 的运行状态，${error.message}`, 'tag-warn');
+        }
       } finally { this.monitoring = false; }
     }, runningTarget.id === 'cli' ? 1500 : 3000);
     this.monitor.unref();
@@ -237,7 +268,7 @@ class Session {
     if (this.finishing) return this.finishing;
     this.finishing = (async () => {
       clearInterval(this.monitor);
-      if (this.activeTarget?.id !== 'cli') await this.cdp.stop();
+      if (this.activeTarget?.id !== 'cli') await this.cdp?.stop();
       this.child = null;
       this.activeTarget = null;
       this.change('idle');

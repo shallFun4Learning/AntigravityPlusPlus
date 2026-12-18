@@ -49,10 +49,10 @@
     <header class="topbar">
       <h1 id="pageTitle" tabindex="-1">工作台</h1>
       <div class="header-actions">
-        <div id="targetSwitcher" class="target-switcher" role="group" aria-label="查看客户端设置">
-          <button data-target="hub" id="targetHubBtn" aria-pressed="true"><i class="target-mark" aria-hidden="true"></i>桌面版<small hidden>未检测到</small></button>
-          <button data-target="ide" id="targetIdeBtn" aria-pressed="false"><i class="target-mark" aria-hidden="true"></i>IDE 版<small hidden>未检测到</small></button>
-          <button data-target="cli" id="targetCliBtn" aria-pressed="false" hidden><i class="target-mark" aria-hidden="true"></i>CLI 版<small hidden>未检测到</small></button>
+        <div id="targetSwitcher" class="target-switcher" role="group" aria-label="客户端与接管状态">
+          <button data-target="hub" id="targetHubBtn" aria-pressed="true">桌面版<small>检测中</small></button>
+          <button data-target="ide" id="targetIdeBtn" aria-pressed="false">IDE 版<small>检测中</small></button>
+          <button data-target="cli" id="targetCliBtn" aria-pressed="false" hidden>CLI 版<small>检测中</small></button>
         </div>
         <button class="primary launch-btn" id="launchBtn" data-action="launch" disabled><span id="launchIcon" aria-hidden="true">▷</span><span id="launchText">连接启动器…</span></button>
       </div>
@@ -63,7 +63,7 @@
       <section data-page="home" aria-label="工作台">
         <div class="card session-card">
           <div class="session-copy">
-            <div class="caption">当前会话 <span class="status-capsule" id="clientStatusBadge"><i class="dot"></i><span>连接中</span></span></div>
+            <div class="caption">当前会话 <span class="status-capsule" id="clientStatusBadge" role="status"><i class="dot"></i><span>连接中</span></span></div>
             <h2 id="sessionAccount">正在读取账号…</h2>
             <p class="muted" id="accountCurrentSummary"></p>
           </div>
@@ -107,14 +107,24 @@
             </div>
             <div class="cli-preview" id="cliPreview"><small>示例</small><code>Gemini <span>上下文 24%</span> <b>5h 86% · 周 62%</b></code></div>
             <p class="hint cli-off" id="cliOff" hidden>沿用 CLI 自身的状态栏设置。</p>
-            <label class="field-heading" for="cliWorkingDirectoryInput">工作目录</label>
+            <label class="field-heading" for="cliWorkingDirectoryInput">工作目录<span id="cliInstallHint"></span></label>
             <div class="port-input-row cli-directory-row">
-              <input id="cliWorkingDirectoryInput" type="text" placeholder="默认工作目录" aria-describedby="cliDirectoryHint cliDirectoryError" autocomplete="off" spellcheck="false">
+              <input id="cliWorkingDirectoryInput" type="text" placeholder="Antigravity++ 专用目录" aria-describedby="cliDirectoryHint cliDirectoryError" autocomplete="off" spellcheck="false">
               <button class="text-button" id="cliDirectoryClear" type="button" title="恢复默认工作目录" aria-label="清除工作目录" hidden>×</button>
               <button class="secondary" id="cliDirectoryBrowse" type="button">选择目录</button>
             </div>
-            <p class="hint" id="cliDirectoryHint">指定项目目录，留空时使用启动器的专用目录。</p>
             <p class="error-text" id="cliDirectoryError" role="alert"></p>
+            <p class="hint" id="cliDirectoryHint" role="status">正在检查系统默认目录和 T3 Code 默认目录…</p>
+            <div class="directory-options" role="group" aria-label="检测到的工作目录">
+              <div data-directory="system">
+                <span>系统默认目录</span><code></code><small>检测中</small>
+                <button class="text-button" type="button" aria-label="使用系统默认目录" hidden>使用</button>
+              </div>
+              <div data-directory="t3">
+                <span>T3 Code 默认目录</span><code></code><small>检测中</small>
+                <button class="text-button" type="button" aria-label="使用 T3 Code 默认工作树目录" hidden>使用</button>
+              </div>
+            </div>
           </section>
         </div>
         <section class="card activity-card">

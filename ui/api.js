@@ -9,13 +9,14 @@ export async function request(route, { body, method = body === undefined ? 'GET'
       signal: controller.signal
     });
     const data = await response.json();
-    if (!response.ok || data?.ok === false) throw Object.assign(new Error(data?.error || `请求失败 (${response.status})`), { code: data?.code });
+    if (!response.ok || data?.ok === false) throw Object.assign(new Error(data?.error || `请求失败 (${response.status})`), { code: data?.code, sessions: data?.sessions, sessionRevision: data?.sessionRevision });
     return data;
   } finally { clearTimeout(timeout); }
 }
 
 export const api = {
   status: () => request('/api/status'),
+  refreshSessions: () => request('/api/refresh-sessions', { body: {} }),
   accounts: () => request('/api/accounts'),
   startAccountOAuth: clientKey => request('/api/accounts/oauth/start', { body: clientKey ? { clientKey } : {} }),
   openAccountOAuth: () => request('/api/accounts/oauth/open', { body: {} }),

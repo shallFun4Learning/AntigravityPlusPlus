@@ -92,6 +92,13 @@ test('Settings validate values and lock port only while running', () => {
   assert.doesNotThrow(() => assertLaunchSettingsMutable({ customHubPath: 'D:\\custom' }, normalized, 'idle'));
   assert.throws(() => assertLaunchSettingsMutable({ enableProxy: false }, normalized, 'running'));
   assert.doesNotThrow(() => assertLaunchSettingsMutable({ enableProxy: false }, normalized, 'idle'));
+  assert.throws(() => normalizeSettings({ targetApp: 'invalid' }));
+  assert.doesNotThrow(() => assertLaunchSettingsMutable({ targetApp: 'ide' }, normalized, 'running'));
+  assert.doesNotThrow(() => assertLaunchSettingsMutable({ targetApp: 'ide' }, normalized, 'idle'));
+  assert.throws(() => assertLaunchSettingsMutable({ port: 10808 }, normalized, 'running'));
+  assert.doesNotThrow(() => assertLaunchSettingsMutable({ enableI18n: true, enableContextMonitor: false }, normalized, 'running'));
+});
+
 test('buildProxyLaunch respects enableProxy=false for direct connection', () => {
   const { buildProxyLaunch } = require('../features/proxy');
   const direct = buildProxyLaunch(7890, 9333, { CUSTOM: '1' }, false);
@@ -101,12 +108,6 @@ test('buildProxyLaunch respects enableProxy=false for direct connection', () => 
   assert.equal(direct.env.HTTP_PROXY, undefined);
   assert.equal(direct.env.ALL_PROXY, undefined);
   assert.equal(direct.env.CUSTOM, '1');
-});
-  assert.throws(() => normalizeSettings({ targetApp: 'invalid' }));
-  assert.throws(() => assertLaunchSettingsMutable({ targetApp: 'ide' }, normalized, 'running'));
-  assert.doesNotThrow(() => assertLaunchSettingsMutable({ targetApp: 'ide' }, normalized, 'idle'));
-  assert.throws(() => assertLaunchSettingsMutable({ port: 10808 }, normalized, 'running'));
-  assert.doesNotThrow(() => assertLaunchSettingsMutable({ enableI18n: true, enableContextMonitor: false }, normalized, 'running'));
 });
 
 test('account risk acknowledgment persists across settings reloads and unrelated changes', t => {

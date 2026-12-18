@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { discoverCli } = require('../adapters/desktop/discovery');
 const { proxyVariables } = require('../features/proxy');
-const { cliEnvironment, cliArgs, createCliLauncher } = require('../features/cli-launcher');
+const { cliEnvironment, cliArgs, createCliLauncher, cliWorkingDirectoryOptions } = require('../features/cli-launcher');
 const { createCliAccounts } = require('../features/cli-accounts');
 const { formatStatusLine } = require('../features/cli-statusline');
 const { execFileSync, spawn } = require('node:child_process');
@@ -32,6 +32,7 @@ test('CLI discovery accepts an explicit executable without scanning other instal
   try {
     const target = discoverCli(executable, { platform: 'darwin', home: root, env: {} });
     assert.equal(target.appExe, executable);
+    assert.equal(target.installSource, 'custom');
     assert.equal(target.exists, true);
     assert.equal(target.capabilities.cdp, false);
     assert.equal(target.capabilities.cli, true);
@@ -51,11 +52,13 @@ test('CLI discovery only reads the active installation when a regular agy is mis
   assert.equal(discoverCli('', options).exists, false);
   fs.writeFileSync(pointer, '{"releaseId":"release-1"}');
   assert.equal(discoverCli('', options).appExe, cli);
+  assert.equal(discoverCli('', options).installSource, 't3');
   assert.equal(fs.readFileSync(pointer, 'utf8'), '{"releaseId":"release-1"}');
   const regular = path.join(home, '.local', 'bin', 'agy');
   fs.mkdirSync(path.dirname(regular), { recursive: true });
   fs.writeFileSync(regular, 'fixture', { mode: 0o700 });
   assert.equal(discoverCli('', options).appExe, regular);
+  assert.equal(discoverCli('', options).installSource, 'system');
   assert.equal(discoverCli('', { ...options, platform: 'win32' }).exists, false);
   assert.equal(discoverCli(path.join(home, 'missing'), options).exists, false);
 });
@@ -101,7 +104,8 @@ test('CLI settings survive restart and stay immutable while running', t => {
   assert.equal(settings.get().enableCliStatusLine, true);
   const patch = { targetApp: 'cli', customCliPath: path.join(root, 'agy'), enableCliStatusLine: false, cliWorkingDirectory: root };
   for (const [key, value] of Object.entries(patch)) {
-    assert.throws(() => assertLaunchSettingsMutable({ [key]: value }, settings.get(), 'running'), /退出/);
+    if (key === 'targetApp') assert.doesNotThrow(() => assertLaunchSettingsMutable({ [key]: value }, settings.get(), 'running'));
+    else assert.throws(() => assertLaunchSettingsMutable({ [key]: value }, settings.get(), 'running'), /退出/);
   }
   assert.deepEqual(settings.update(patch), createSettings(file).get());
 });
@@ -413,4 +417,33 @@ test('CLI import is read-only and rejects unsafe directory and file links', posi
   await assert.rejects(f.manager.importCurrent('cli'), /登录文件无效/);
   assert.deepEqual(fs.readdirSync(other), []);
   assert.equal(f.loginChecks.length, 0);
+});
+
+test('working directory detection checks both roots without reading projects or changing the default cwd', t => {
+  const root = temporary(t);
+  const home = path.join(root, 'user space');
+  const worktrees = path.join(home, '.t3', 'worktrees');
+  assert.equal(cliWorkingDirectoryOptions({ home }).system.accessible, false);
+  assert.equal(fs.existsSync(home), false, 'discovery must not create a user directory');
+  fs.mkdirSync(home);
+  assert.deepEqual(cliWorkingDirectoryOptions({ home }), {
+    system: { path: home, accessible: true }, t3: { path: worktrees, accessible: false }
+  });
+  assert.equal(fs.existsSync(path.join(home, '.t3')), false);
+  fs.mkdirSync(path.dirname(worktrees));
+  fs.writeFileSync(worktrees, 'not a directory');
+  assert.equal(cliWorkingDirectoryOptions({ home }).t3.accessible, false);
+  fs.unlinkSync(worktrees);
+  fs.mkdirSync(worktrees);
+  const both = cliWorkingDirectoryOptions({ home });
+  assert.equal(both.system.accessible, true);
+  assert.deepEqual(both.t3, { path: worktrees, accessible: true });
+  const launcher = createCliLauncher(root, { home, platform: 'darwin' });
+  assert.equal(launcher.ensureReady({}), path.join(launcher.root, 'workspace'));
+  for (const cwd of [home, worktrees, root]) assert.equal(launcher.ensureReady({ cliWorkingDirectory: cwd }), cwd);
+  assert.deepEqual(fs.readdirSync(worktrees), []);
+  fs.rmdirSync(worktrees);
+  assert.equal(cliWorkingDirectoryOptions({ home }).t3.accessible, false);
+  assert.throws(() => launcher.ensureReady({ cliWorkingDirectory: worktrees }), /工作目录/);
+  assert.equal(fs.existsSync(worktrees), false);
 });

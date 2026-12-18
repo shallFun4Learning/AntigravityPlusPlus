@@ -22,6 +22,8 @@ async function main() {
     activeTarget: 'hub', phase: 'idle', port: 7890, enableProxy: true,
     enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true, enableCliStatusLine: true, cliWorkingDirectory: '', dictEntries: 4150, clientRunning: false,
     accountRiskAcknowledged: false,
+    sessionRevision: 0,
+    sessions: { hub: { phase: 'idle' }, ide: { phase: 'idle' } },
     accounts: { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } },
     targets: {
       hub: { exists: true, appExe: 'C:\\Synthetic\\Antigravity.exe' },
@@ -41,6 +43,13 @@ async function main() {
   function publishStatus(patch) {
     Object.assign(status, patch);
     for (const stream of streams) stream.write(`data: ${JSON.stringify(patch)}\n\n`);
+  }
+  function publishSession(target, phase, details = {}) {
+    const running = phase === 'running';
+    const state = { phase, clientRunning: running, managed: running, cdpSockets: running && target !== 'cli' ? 1 : 0, ...details };
+    const patch = { sessions: { ...status.sessions, [target]: state }, sessionRevision: status.sessionRevision + 1 };
+    publishStatus(patch);
+    return patch;
   }
   function progress(accountId, stage, state, extra = {}) {
     status.accountSwitch = { accountId, target: 'hub', stage, state, revision: (status.accountSwitch?.revision || 0) + 1, ...extra };
@@ -68,7 +77,7 @@ async function main() {
     const input = body ? JSON.parse(body) : {};
     calls.push({ route, input, method: req.method });
     let result = { ok: true };
-    if (route === '/api/status') result = status;
+    if (route === '/api/status' || route === '/api/refresh-sessions') result = status;
     if (route === '/api/accounts') result = status.accounts;
     if (route === '/api/accounts/oauth/start') {
       oauthState = 'waiting';
@@ -179,7 +188,7 @@ async function main() {
     if (route === '/api/launch' && conflict) { res.statusCode = 409; result = { ok: false, code: 'PROCESS_CONFLICT', error: '已有 AG 进程' }; }
     if (route === '/api/clean-and-launch' && cleanupFails) { res.statusCode = 409; result = { ok: false, code: 'CLEANUP_FAILED', error: '进程未退出' }; }
     if (route === '/api/launch' && !failLaunch && !conflict || route === '/api/clean-and-launch' && !cleanupFails) {
-      publishStatus({ phase: 'running', activeTarget: input.target, clientRunning: true, cdpSockets: 1 });
+      Object.assign(result, publishSession(input.target, 'running'));
     }
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.end(JSON.stringify(result));
@@ -429,20 +438,30 @@ async function main() {
     assert.equal(await evaluate("document.getElementById('targetIdeBtn').disabled"), false);
     const runningWrites = writeCount();
     await click('targetIdeBtn');
-    await waitFor("document.getElementById('targetNoticeTitle').textContent.includes('正在查看 IDE 版')");
+    const tabState = id => evaluate(`document.querySelector('[data-target="${id}"] small').textContent`);
+    assert.equal(await tabState('hub'), '已接管');
+    assert.equal(await tabState('ide'), '未接管');
+    assert.equal(await shown('targetNotice'), false);
+    assert.equal(await evaluate("document.getElementById('editTargetPath').disabled"), false);
+    assert.equal(await evaluate("document.getElementById('proxyToggle').disabled"), true);
+    assert.match(await evaluate("document.getElementById('launchText').textContent"), /启动 Antigravity IDE/);
+    assert.equal(await evaluate("document.getElementById('launchBtn').disabled"), false);
     publishStatus({ activeTarget: 'hub', targets: { ...status.targets, ide: { ...status.targets.ide, exists: false } } });
     await navigate('home');
     await waitFor("document.getElementById('targetNoticeTitle').textContent.includes('未检测到 Antigravity IDE')");
     await sleep(3200); // The backend keeps reporting the running desktop during polling.
     assert.equal(await evaluate("document.getElementById('targetIdeBtn').getAttribute('aria-pressed')"), 'true');
     assert.equal(await evaluate("document.getElementById('targetHubBtn').getAttribute('aria-pressed')"), 'false');
-    assert.match(await evaluate("document.getElementById('targetNoticeText').textContent"), /桌面版/);
+    assert.equal(await tabState('hub'), '已接管');
+    assert.equal(await tabState('ide'), '未检测到');
     assert.equal(await evaluate(visible), false);
     assert.equal(await evaluate("document.getElementById('clientStatusBadge').textContent"), '未检测到');
-    assert.equal(await evaluate("document.getElementById('launchBtn').disabled"), true);
-    assert.equal(await evaluate("document.getElementById('quotaMonitorToggle').disabled"), true);
+    assert.equal(await evaluate("document.getElementById('launchBtn').disabled"), false);
+    assert.match(await evaluate("document.getElementById('launchText').textContent"), /配置启动路径/);
     await screenshot('ide-preview-light');
     await click('launchBtn');
+    await waitFor(visible);
+    await click('modalCancelBtn');
     await navigate('accounts');
     assert.equal(await evaluate("document.getElementById('switchAccountBtn').disabled"), true);
     await click('switchAccountBtn');
@@ -451,7 +470,7 @@ async function main() {
     await click('targetHubBtn');
     assert.match(await evaluate("document.getElementById('launchText').textContent"), /重启 Antigravity/);
     assert.equal(await shown('targetNotice'), false);
-    publishStatus({ phase: 'idle', clientRunning: false, cdpSockets: 0 });
+    publishSession('hub', 'idle');
     await waitFor("document.body?.dataset.uiState === 'idle'");
     conflict = true;
     await click('launchBtn');
@@ -470,7 +489,7 @@ async function main() {
     await click('launchBtn');
     await waitFor("document.getElementById('processModal').style.display === 'flex'");
     await click('processCancelBtn');
-    publishStatus({ phase: 'idle', clientRunning: false, cdpSockets: 0 });
+    publishSession('hub', 'idle');
     await waitFor("document.body?.dataset.uiState === 'idle'");
     conflict = false;
     failLaunch = true;
@@ -492,10 +511,15 @@ async function main() {
     await click('launchBtn'); await waitFor(visible);
     await click('pathModal'); await waitFor(`!(${visible})`);
     failLaunch = false;
-    publishStatus({ phase: 'idle', targets: { ...status.targets, cli: { exists: false, appExe: '' } } });
+    const directories = {
+      system: { accessible: true, path: '/Users/test' },
+      t3: { accessible: true, path: '/Users/test/.t3/worktrees' }
+    };
+    publishStatus({ cliWorkingDirectoryOptions: directories, targets: { ...status.targets, cli: { exists: false, appExe: '' } } });
     await navigate('home');
     await waitFor("!document.getElementById('targetCliBtn').hidden");
     await click('targetCliBtn');
+    await waitFor("document.getElementById('cliDirectoryHint').textContent.includes('专用目录')");
     await click('launchBtn');
     await waitFor(visible);
     assert.match(await evaluate("document.getElementById('pathTipText').textContent"), /官方 CLI/);
@@ -504,6 +528,10 @@ async function main() {
     await waitFor(`!(${visible})`);
     assert.equal(status.targets.cli.appExe, pickedCliPath);
     await waitFor("document.getElementById('cliSettingsCard').getClientRects().length");
+    for (const [installSource, hint] of [['custom', '指定路径'], ['system', '系统路径'], ['t3', 'T3 Code 安装目录']]) {
+      publishStatus({ targets: { ...status.targets, cli: { ...status.targets.cli, installSource } } });
+      await waitFor(`document.getElementById('cliInstallHint').textContent.includes('${hint}')`);
+    }
     assert.equal(await shown('enhanceCard'), false);
     assert.equal(await shown('cliSettingsCard'), true);
     assert.equal(await checked('cliStatusLineToggle'), true);
@@ -521,6 +549,22 @@ async function main() {
     await click('cliStatusLineToggle');
     await waitForServer(() => status.enableCliStatusLine);
     await navigate('home');
+    const dir = source => `[data-directory="${source}"]`;
+    for (const key of ['system', 't3']) {
+      assert.match(await evaluate(`document.querySelector('${dir(key)}').textContent`), /已检测到/);
+      await activate(dir(key) + ' button');
+      await waitForServer(() => status.cliWorkingDirectory === directories[key].path);
+      await waitFor(`document.querySelector('${dir(key)} button').textContent === '已选用'`);
+    }
+    publishStatus({ cliWorkingDirectoryOptions: { ...directories, t3: { ...directories.t3, accessible: false } } });
+    await waitFor("document.querySelector('[data-directory=t3] button').hidden");
+    assert.match(await evaluate("document.getElementById('cliDirectoryHint').textContent"), /不可用/);
+    assert.match(await evaluate("document.querySelector('[data-directory=t3] small').textContent"), /未检测到/);
+    assert.equal(await evaluate("document.getElementById('cliWorkingDirectoryInput').value"), directories.t3.path);
+    publishStatus({ cliWorkingDirectoryOptions: directories });
+    await waitFor("document.querySelector('[data-directory=t3] button').textContent === '已选用'");
+    assert.equal(await evaluate("document.querySelector('[data-directory=t3] code').textContent"), '~/.t3/worktrees');
+    await screenshot('cli-directory');
     pickedCliPath = '/tmp/synthetic-cli-project';
     await click('cliDirectoryBrowse');
     await waitForServer(() => status.cliWorkingDirectory === pickedCliPath);
@@ -568,8 +612,45 @@ async function main() {
     await waitFor("document.getElementById('processModal').style.display === 'flex'");
     assert.match(await evaluate("document.getElementById('processModalDesc').textContent"), /仅重启.*CLI/);
     await click('processCancelBtn');
-    publishStatus({ phase: 'idle', clientRunning: false, cdpSockets: 0 });
+    publishStatus({ targets: { ...status.targets, ide: { exists: true, appExe: '/test/ide' } } });
+    await waitFor("document.querySelector('#targetIdeBtn small').textContent === '未接管'");
+    await click('targetHubBtn');
+    assert.equal(await evaluate("document.getElementById('launchBtn').disabled"), false);
+    await click('launchBtn');
+    await waitFor("document.body.dataset.uiState === 'running'");
+    await click('targetIdeBtn');
+    assert.equal(await evaluate("document.getElementById('launchBtn').disabled"), false);
+    await click('launchBtn');
+    await waitFor("document.body.dataset.uiState === 'running'");
+    assert.ok(calls.some(call => call.route === '/api/launch' && call.input.target === 'ide'));
+    for (const id of ['hub', 'ide', 'cli']) assert.equal(await tabState(id), '已接管');
+    await click('targetCliBtn');
+    assert.doesNotMatch(await evaluate("document.getElementById('clientStatusBadge').textContent"), /增强/);
+    assert.equal(await evaluate("document.querySelector('[data-directory=system] button').disabled"), true);
+    const refreshes = () => calls.filter(call => call.route === '/api/refresh-sessions').length;
+    const beforeFocus = refreshes();
+    await evaluate("window.dispatchEvent(new Event('focus'))");
+    await waitForServer(() => refreshes() > beforeFocus);
+    for (const stream of streams) stream.write('data: {"sessions":{"cli":{"phase":"idle"}},"sessionRevision":0}\n\n');
+    await sleep(60);
+    for (const id of ['hub', 'ide', 'cli']) assert.equal(await tabState(id), '已接管');
+    await screenshot('three-clients');
+    await resize(520, 640);
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('[data-target] small')).every(n => n.getClientRects().length && n.getBoundingClientRect().right <= innerWidth)"), true);
+    await resize(1080, 730);
+    publishSession('ide', 'running', { managed: false, cdpSockets: 0 });
+    await waitFor("document.querySelector('#targetIdeBtn small').textContent === '待接管'");
+    assert.equal(await tabState('cli'), '已接管');
+    await click('targetIdeBtn');
+    assert.match(await evaluate("document.getElementById('launchText').textContent"), /重启并接管/);
+    await click('launchBtn');
+    await click('processCleanBtn');
+    await waitFor("document.querySelector('#targetIdeBtn small').textContent === '已接管'");
+    assert.equal(calls.filter(call => call.route === '/api/clean-and-launch').at(-1).input.target, 'ide');
+    publishSession('ide', 'idle');
     await waitFor("document.body.dataset.uiState === 'idle'");
+    assert.equal(await tabState('hub'), '已接管');
+    assert.equal(await tabState('cli'), '已接管');
     await click('targetHubBtn');
     assert.equal(await shown('enhanceCard'), true);
     assert.equal(await shown('cliSettingsCard'), false);
