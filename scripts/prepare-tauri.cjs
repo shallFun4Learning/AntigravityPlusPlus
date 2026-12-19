@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { copyBackendResources } = require('./backend-resources.cjs');
+const { copyBackendResources, removeAppleDouble } = require('./backend-resources.cjs');
 const root = path.resolve(__dirname, '..');
 const triple = process.argv[2];
 const targets = {
@@ -68,4 +68,5 @@ if (process.platform === 'darwin') {
     throw new Error(`Could not prepare the macOS Node runtime: ${e.message}`, { cause: e });
   }
 }
+removeAppleDouble(path.join(root, 'src-tauri'));
 console.log('Prepared backend and Node runtime:', triple);

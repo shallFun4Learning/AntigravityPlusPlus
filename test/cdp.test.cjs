@@ -4,6 +4,7 @@ const net = require('node:net');
 const { once } = require('node:events');
 const WebSocket = require('ws');
 const { CdpHub, findAvailableCdpPort, validTarget } = require('../adapters/desktop/cdp');
+const { sha256, transformOfficialScript } = require('../adapters/desktop/native-i18n');
 
 test('Target discovery accepts local pages only and checks the debugger endpoint', () => {
   const local = { type: 'page', url: 'http://localhost:4000/chat', webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/page/1' };
@@ -96,4 +97,68 @@ test('CDP attaches, serves context-metrics in main-frame, reconnects and removes
   assert.equal(hub.status.cdpSockets, 0);
   assert.ok(calls.some(call => call.method === 'Page.removeScriptToEvaluateOnNewDocument' && call.params.identifier === 'owned-2'));
   assert.ok(calls.some(call => call.method === 'Runtime.removeBinding' && call.params.name === hub.binding));
+});
+
+test('CDP applies the official locale only to the exact local language script', async t => {
+  const initializer = 'x7e({enabled:b7e(U,aa),storageService:aa(),appConfigLocale:window.__APP_CONFIG__?.locale||void 0})';
+  const original = Buffer.from('prefix ' + initializer + ' suffix');
+  const profile = {
+    version: 'fixture', scriptBytes: original.length, scriptSHA256: sha256(original), initializer, functionName: 'x7e'
+  };
+  const server = new WebSocket.Server({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  const pageUrl = 'http://127.0.0.1:4321/chat';
+  const scriptUrl = `http://127.0.0.1:4321/main.js?v=${profile.scriptSHA256.slice(0, 8)}`;
+  const calls = [];
+  let current;
+  let fulfilled;
+  server.on('connection', socket => {
+    current = socket;
+    socket.on('message', raw => {
+      const request = JSON.parse(raw);
+      calls.push(request);
+      let result = {};
+      if (request.method === 'Page.getFrameTree') result = { frameTree: { frame: { id: 'main', url: pageUrl } } };
+      if (request.method === 'Page.addScriptToEvaluateOnNewDocument') result = { identifier: 'official-fixture' };
+      if (request.method === 'Runtime.evaluate') {
+        result = request.params.expression.includes('electronNative')
+          ? { result: { value: true } } : { result: { value: undefined } };
+      }
+      if (request.method === 'Fetch.getResponseBody') result = { body: original.toString('base64'), base64Encoded: true };
+      if (request.method === 'Fetch.fulfillRequest') {
+        fulfilled = Buffer.from(request.params.body, 'base64');
+      }
+      socket.send(JSON.stringify({ id: request.id, result }));
+    });
+  });
+  const target = { type: 'page', url: pageUrl, webSocketDebuggerUrl: `ws://127.0.0.1:${server.address().port}/page` };
+  const hub = new CdpHub({
+    source: (binding, targetId, mode) => `window.__mode=${JSON.stringify(mode)};`,
+    discover: async () => [target]
+  });
+  hub.running = true;
+  hub.official = { active: true, reload: true, profile };
+  t.after(async () => {
+    await hub.stop();
+    for (const socket of server.clients) socket.terminate();
+    await new Promise(resolve => server.close(resolve));
+  });
+  await hub.tick();
+  assert.ok(calls.some(call => call.method === 'Fetch.enable'));
+  assert.ok(calls.some(call => call.method === 'Page.reload'));
+  current.send(JSON.stringify({ method: 'Fetch.requestPaused', params: {
+    requestId: 'official-1', frameId: 'main', resourceType: 'Script', responseStatusCode: 200,
+    request: { method: 'GET', url: scriptUrl },
+    responseHeaders: [{ name: 'Content-Type', value: 'application/javascript' }]
+  }}));
+  for (let index = 0; index < 30 && !fulfilled; index++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(fulfilled);
+  assert.deepEqual(fulfilled, transformOfficialScript(original, profile));
+  assert.equal(hub.status.officialI18nApplied, true);
+  current.send(JSON.stringify({ method: 'Fetch.requestPaused', params: {
+    requestId: 'other-1', frameId: 'main', resourceType: 'Script', responseStatusCode: 200,
+    request: { method: 'GET', url: 'http://127.0.0.1:4321/other.js' }, responseHeaders: []
+  }}));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.ok(calls.some(call => call.method === 'Fetch.continueRequest' && call.params.requestId === 'other-1'));
 });

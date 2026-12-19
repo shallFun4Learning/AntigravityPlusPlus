@@ -1,5 +1,17 @@
 # Third-party notices
 
+## Antigravity-Native-ZH
+
+Source: https://github.com/jchen0102/Antigravity-Native-ZH
+
+The optional official localization workflow references this MIT-licensed
+project's version-profile and local CDP response-validation approach. The
+official Chinese resources remain inside the user's signed Antigravity.app.
+Antigravity++ does not bundle its language JSON, patch the application archive,
+or copy source files from this project.
+
+The referenced project is distributed under the MIT License.
+
 ## EasyAntigravity
 
 Source: https://github.com/DSDS-CMHL/EasyAntigravity

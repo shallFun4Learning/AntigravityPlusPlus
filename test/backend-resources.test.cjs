@@ -33,7 +33,10 @@ function prepareMacFixture(t, dependency, { missingLibrary = false } = {}) {
       console: { log() {} },
       require(name) {
         if (name === './backend-resources.cjs') {
-          return { copyBackendResources: (root, destination) => fs.mkdirSync(destination, { recursive: true }) };
+          return {
+            copyBackendResources: (root, destination) => fs.mkdirSync(destination, { recursive: true }),
+            removeAppleDouble() {}
+          };
         }
         if (name === 'node:child_process') {
           return {

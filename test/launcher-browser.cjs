@@ -20,7 +20,7 @@ async function main() {
   const calls = [];
   const status = {
     activeTarget: 'hub', phase: 'idle', port: 7890, enableProxy: true,
-    enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true, enableCliStatusLine: true, cliWorkingDirectory: '', dictEntries: 4150, clientRunning: false,
+    enableI18n: true, i18nMode: 'community', officialI18n: { state: 'disabled', version: '', error: '', applied: false }, enableContextMonitor: true, enableQuotaMonitor: true, enableCliStatusLine: true, cliWorkingDirectory: '', dictEntries: 4150, clientRunning: false,
     accountRiskAcknowledged: false,
     sessionRevision: 0,
     sessions: { hub: { phase: 'idle' }, ide: { phase: 'idle' } },
@@ -174,7 +174,7 @@ async function main() {
       res.statusCode = 400;
       result = { ok: false, error: '请选择可访问的 CLI 工作目录' };
     } else if (route === '/api/config') {
-      for (const key of ['port', 'enableProxy', 'enableI18n', 'enableContextMonitor', 'enableQuotaMonitor', 'enableCliStatusLine', 'cliWorkingDirectory']) if (key in input) status[key] = input[key];
+      for (const key of ['port', 'enableProxy', 'enableI18n', 'i18nMode', 'enableContextMonitor', 'enableQuotaMonitor', 'enableCliStatusLine', 'cliWorkingDirectory']) if (key in input) status[key] = input[key];
     }
     if (route === '/api/config' && input.targetApp) status.activeTarget = input.targetApp;
     if (route === '/api/config' && input.accountRiskAcknowledged === true) {
@@ -383,6 +383,17 @@ async function main() {
     await click('accountFormCancel');
     await navigate('enhance');
     assert.match(await evaluate("document.getElementById('enhancementMonitorRow').textContent"), /界面深度汉化与监控/);
+    assert.equal(await evaluate("document.getElementById('i18nModeSelect').value"), 'community');
+    assert.equal(await evaluate("document.querySelectorAll('#i18nModeSelect option').length"), 2);
+    assert.match(await evaluate("document.getElementById('i18nModeHint').textContent"), /第三方词库/);
+    await evaluate("document.getElementById('i18nModeSelect').value = 'official'; document.getElementById('i18nModeSelect').dispatchEvent(new Event('change'))");
+    await waitFor("document.getElementById('i18nModeSelect').value === 'official'");
+    for (let i = 0; i < 50 && status.i18nMode !== 'official'; i++) await sleep(20);
+    assert.equal(status.i18nMode, 'official');
+    assert.match(await evaluate("document.getElementById('i18nModeHint').textContent"), /下次.*启动/);
+    await evaluate("document.getElementById('i18nModeSelect').value = 'community'; document.getElementById('i18nModeSelect').dispatchEvent(new Event('change'))");
+    for (let i = 0; i < 50 && status.i18nMode !== 'community'; i++) await sleep(20);
+    assert.equal(status.i18nMode, 'community');
     assert.equal(await evaluate("document.getElementById('enhancementMonitorToggle').checked"), true);
     assert.equal(await evaluate("document.getElementById('enhancementMonitorToggle').indeterminate"), false);
     const checked = id => evaluate(`document.getElementById(${JSON.stringify(id)}).checked`);

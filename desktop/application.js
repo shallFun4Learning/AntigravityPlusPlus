@@ -11,6 +11,7 @@ const { loadDictionary } = require('../features/i18n');
 const { Updater } = require('../features/updater');
 const { CdpHub, clientCdpPort } = require('../adapters/desktop/cdp');
 const { rendererSource } = require('../adapters/desktop/renderer');
+const { appAsarPath, inspectOfficialTarget } = require('../adapters/desktop/native-i18n');
 const { createDesktopAdapter } = require('../adapters/desktop');
 const { createCliLauncher, validateWorkingDirectory, cliWorkingDirectoryOptions } = require('../features/cli-launcher');
 const { createCliAccounts } = require('../features/cli-accounts');
@@ -55,6 +56,22 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
   const contextMonitors = {};
   const quotaMonitors = {};
   const accountStore = new AccountStore(dataDir);
+  let officialInfoCache = { key: '', value: null };
+  const resolveOfficialInfo = () => {
+    const current = settings.get();
+    if (current.enableI18n !== true || current.i18nMode !== 'official') return { enabled: false, state: 'disabled' };
+    const target = desktop.resolveTarget('hub', current);
+    const archive = appAsarPath(target?.appExe);
+    let stamp = '';
+    try {
+      const stat = fs.statSync(archive);
+      stamp = `${archive}:${stat.size}:${stat.mtimeMs}`;
+    } catch { stamp = archive || ''; }
+    if (officialInfoCache.key !== stamp) {
+      officialInfoCache = { key: stamp, value: { enabled: true, ...inspectOfficialTarget(target) } };
+    }
+    return officialInfoCache.value;
+  };
   let session;
   let accountManager;
   let oauthLogin;
@@ -74,7 +91,12 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       profile: targetInfo.profile,
       port: clientCdpPort(targetId),
       target: targetId,
-      source: (binding, target) => rendererSource(dictionary, settings.get(), binding, target),
+      source: (binding, target, mode) => rendererSource(dictionary, settings.get(), binding, target, {
+        communityI18n: mode !== 'official'
+      }),
+      officialResolver: () => targetId === 'hub'
+        ? resolveOfficialInfo()
+        : { enabled: settings.get().enableI18n === true && settings.get().i18nMode === 'official', state: 'unsupported', error: '官方内置中文包仅适用于桌面版' },
       onMetrics: async (id, { quotaOnly, forceQuota } = {}) => {
         const current = settings.get();
         const running = session?.forTarget(targetId)?.phase === 'running' && !testMode;
@@ -93,7 +115,8 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
         languageService.reset();
       },
       onStatus: status => {
-        const key = JSON.stringify([status.cdpSockets, status.cdpTargets, status.cdpError, status.cdpPort]);
+        const key = JSON.stringify([status.cdpSockets, status.cdpTargets, status.cdpError, status.cdpPort,
+          status.officialI18nState, status.officialI18nVersion, status.officialI18nError, status.officialI18nApplied]);
         if (lastStatus === key) return;
         lastStatus = key;
         session.publish();
@@ -150,11 +173,23 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       const allTargets = desktop.discoverAllTargets ? desktop.discoverAllTargets(currentSettings) : {};
       const snapshot = session.snapshot(allTargets);
       const active = allTargets[snapshot.activeTarget];
+      const hubCdpStatus = cdpByTarget.hub?.status || {};
+      const selectedOfficial = currentSettings.enableI18n === true && currentSettings.i18nMode === 'official';
+      const officialInfo = selectedOfficial ? resolveOfficialInfo() : { enabled: false, state: 'disabled' };
+      const officialI18n = selectedOfficial ? {
+        state: session.forTarget('hub')?.phase === 'running'
+          ? hubCdpStatus.officialI18nState
+          : officialInfo.state === 'supported' ? 'pending' : officialInfo.state,
+        version: hubCdpStatus.officialI18nVersion || officialInfo.profile?.version || '',
+        error: hubCdpStatus.officialI18nError || officialInfo.error || '',
+        applied: hubCdpStatus.officialI18nApplied === true
+      } : { state: 'disabled', version: '', error: '', applied: false };
       const bothInstalled = Boolean(allTargets.hub?.exists && allTargets.ide?.exists);
       const accounts = accountManager?.list() || { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } };
       return {
         ...currentSettings, ...cdpByTarget[active.id]?.status, ...snapshot, ...updater.currentState(),
         cdpByTarget: Object.fromEntries(Object.entries(cdpByTarget).map(([id, value]) => [id, value.status])),
+        officialI18n,
         ...(allTargets.cli ? { cliWorkingDirectoryOptions: cliWorkingDirectoryOptions({ home: cliLauncher.home }) } : {}),
         dictEntries: Object.keys(dictionary).length,
         capabilities: active.capabilities || desktop.capabilities,
@@ -200,6 +235,12 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       if (contextChanged || quotaChanged) await refreshRenderers();
       else if (next.enableI18n !== previous.enableI18n) await cdpByTarget.hub.refresh();
       if (next.enableI18n !== previous.enableI18n) events.log('I18N', next.enableI18n ? '汉化已开启' : '汉化已关闭，原文已恢复', 'tag-i18n');
+      if (next.i18nMode !== previous.i18nMode) {
+        events.log('I18N', next.i18nMode === 'official'
+          ? '已选择官方内置中文包，将在下次从 Antigravity++ 启动桌面版时应用'
+          : '已选择社区词库兼容模式', 'tag-i18n');
+        events.publish(app.status());
+      }
       if (contextChanged) events.log('SYSTEM', next.enableContextMonitor ? '上下文圆环已开启' : '上下文圆环已关闭', 'tag-proxy');
       if (quotaChanged) events.log('SYSTEM', next.enableQuotaMonitor ? '模型用量圆环已开启' : '模型用量圆环已关闭', 'tag-proxy');
       if (input.enableProxy !== undefined && input.enableProxy !== previous.enableProxy) {

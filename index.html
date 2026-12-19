@@ -42,7 +42,7 @@
     <div class="side-foot">
       <button id="themeToggleBtn" data-action="toggle-theme" aria-label="切换外观"><svg class="icon"><use href="#ic-theme"/></svg><span id="themeToggleText">切换外观</span></button>
       <button id="updateBtn" data-action="check-update" title="检查更新"><svg class="icon"><use href="#ic-update"/></svg><span id="updateActionText">检查更新</span></button>
-      <small id="versionBadge">v0.1.9</small>
+      <small id="versionBadge">v0.1.11</small>
     </div>
   </aside>
   <main>
@@ -102,6 +102,8 @@
               <label class="switch"><input type="checkbox" id="enhancementMonitorToggle" aria-label="界面深度汉化与监控"><span class="slider"></span></label>
             </div>
             <div class="setting-row"><div><label for="i18nToggle">界面汉化</label><small id="dictCountBadge"></small></div><label class="switch"><input type="checkbox" id="i18nToggle" aria-label="界面汉化"><span class="slider"></span></label></div>
+            <div class="setting-row i18n-mode-row"><label for="i18nModeSelect">汉化来源</label><select id="i18nModeSelect" aria-describedby="i18nModeHint"><option value="community">社区词库（兼容模式）</option><option value="official">官方内置中文包（适配版）</option></select></div>
+            <p class="hint i18n-mode-hint" id="i18nModeHint" role="status"></p>
             <div class="setting-row"><label for="contextMonitorToggle">AG 内上下文</label><label class="switch"><input type="checkbox" id="contextMonitorToggle" aria-label="AG 内上下文"><span class="slider"></span></label></div>
             <div class="setting-row"><label for="quotaMonitorToggle">AG 内模型用量</label><label class="switch"><input type="checkbox" id="quotaMonitorToggle" aria-label="AG 内模型用量"><span class="slider"></span></label></div>
             <div class="ring-preview"><small>AG 输入区示例</small><span id="contextPreview"><i class="ring context"></i>上下文</span><span id="quotaPreview"><i class="ring quota"></i>额度</span><small id="emptyPreview" hidden>圆环已关闭</small></div>

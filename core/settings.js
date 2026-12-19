@@ -3,6 +3,9 @@ const { readJson, writeJson } = require('./storage');
 const DEFAULTS = Object.freeze({
   port: 7890,
   enableI18n: true,
+  // Keep the community dictionary as the default for compatibility. The
+  // official mode is opt-in and only applies to supported desktop builds.
+  i18nMode: 'community',
   enableContextMonitor: true,
   enableQuotaMonitor: true,
   enableProxy: true,
@@ -28,6 +31,10 @@ function normalizeSettings(input = {}, previous = DEFAULTS) {
       if (typeof input[key] !== 'boolean') throw new Error(`${key} 必须是布尔值`);
       result[key] = input[key];
     }
+  }
+  if (input.i18nMode !== undefined) {
+    if (!['community', 'official'].includes(input.i18nMode)) throw new Error('汉化来源必须是 community 或 official');
+    result.i18nMode = input.i18nMode;
   }
   if (input.targetApp !== undefined) {
     if (!['auto', 'hub', 'ide', 'cli'].includes(input.targetApp)) throw new Error('启动目标必须是 auto、hub、ide 或 cli');
@@ -76,6 +83,7 @@ function assertLaunchSettingsMutable(input, previous, phaseFor) {
     throw new Error('请在 CLI 退出后修改 CLI 设置');
   }
   if (locked('hub') && changed('customHubPath')) throw new Error('请在桌面版退出后修改路径');
+  if (locked('hub') && changed('i18nMode')) throw new Error('请在桌面版退出后切换汉化来源');
   if (locked('ide') && changed('customIdePath')) throw new Error('请在 IDE 退出后修改路径');
 }
 

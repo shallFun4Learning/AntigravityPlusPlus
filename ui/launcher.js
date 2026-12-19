@@ -18,6 +18,9 @@ let dictEntries = 0;
 const enhancementControls = { enableI18n: 'i18nToggle', enableContextMonitor: 'contextMonitorToggle', enableQuotaMonitor: 'quotaMonitorToggle' };
 const enhancements = { enableI18n: true, enableContextMonitor: true, enableQuotaMonitor: true, enableCliStatusLine: true };
 const pendingEnhancements = new Map();
+let i18nMode = 'community';
+let officialI18n = { state: 'disabled', version: '', error: '', applied: false };
+let pendingI18nMode = null;
 let currentTargets = {};
 let sessionStates = {};
 let cliWorkingDirectoryOptions = null;
@@ -192,6 +195,29 @@ function updateEnhancementMonitorUi() {
   element('quotaPreview').hidden = !enhancements.enableQuotaMonitor;
   element('emptyPreview').hidden = enhancements.enableContextMonitor || enhancements.enableQuotaMonitor;
   element('dictCountBadge').textContent = viewedTarget === 'ide' || viewedTarget === 'cli' ? '仅适用于桌面版' : `${dictEntries} 个词条`;
+  const modeSelect = element('i18nModeSelect');
+  const modeHint = element('i18nModeHint');
+  if (modeSelect) {
+    modeSelect.value = i18nMode;
+    modeSelect.disabled = viewedTarget !== 'hub' || sessionInUse('hub') || pendingI18nMode !== null;
+  }
+  if (modeHint) {
+    modeHint.classList.toggle('unavailable', ['fallback', 'unsupported'].includes(officialI18n.state));
+    let message = viewedTarget !== 'hub'
+      ? '官方内置中文包仅适用于桌面版，IDE 版继续使用现有词库设置。'
+      : i18nMode === 'community'
+        ? '默认使用第三方词库，兼容旧版本，也可在不喜欢官方翻译时继续使用。'
+        : !enhancements.enableI18n
+          ? '界面汉化已关闭，开启后才会使用选中的来源。'
+          : officialI18n.state === 'active' && officialI18n.applied
+            ? `已启用官方内置中文包${officialI18n.version ? `（Antigravity ${officialI18n.version}）` : ''}。`
+            : officialI18n.state === 'fallback'
+              ? `${officialI18n.error || '当前版本暂未适配'}，已自动回退到社区词库。`
+              : officialI18n.state === 'unsupported'
+                ? `${officialI18n.error || '官方模式当前不可用'}，将使用社区词库。`
+                : '已选择官方内置中文包，将在下次从 Antigravity++ 启动桌面版时应用。';
+    if (modeHint.textContent !== message) modeHint.textContent = message;
+  }
   const cli = viewedTarget === 'cli';
   element('enhanceCard').hidden = cli;
   element('cliSettingsCard').hidden = !cli;
@@ -425,6 +451,8 @@ function renderStatus(status) {
   }
   if (status.cliWorkingDirectoryOptions) cliWorkingDirectoryOptions = status.cliWorkingDirectoryOptions;
   if (status.dictEntries !== undefined) dictEntries = status.dictEntries;
+  if (status.i18nMode && pendingI18nMode === null) i18nMode = status.i18nMode;
+  if (status.officialI18n) officialI18n = { ...officialI18n, ...status.officialI18n };
   if (status.oauth && element('accountForm')?.style.display !== 'none') {
     renderAccountOAuthStatus(status.oauth);
   }
@@ -1356,10 +1384,29 @@ function saveEnhancements(keys, enabled) {
     for (const key of keys) if (pendingEnhancements.get(key) === patch) pendingEnhancements.delete(key);
   });
 }
+function saveI18nMode(value) {
+  if (!['community', 'official'].includes(value) || pendingI18nMode !== null) return;
+  const previous = i18nMode;
+  i18nMode = value;
+  pendingI18nMode = value;
+  updateEnhancementMonitorUi();
+  queueConfiguration({ i18nMode: value }).then(() => {
+    if (pendingI18nMode === value) pendingI18nMode = null;
+    updateEnhancementMonitorUi();
+  }).catch(async error => {
+    if (pendingI18nMode !== value) return;
+    i18nMode = previous;
+    pendingI18nMode = null;
+    report(error);
+    try { renderStatus(await api.status()); } catch {}
+    updateEnhancementMonitorUi();
+  });
+}
 for (const [key, id] of Object.entries(enhancementControls)) {
   element(id).addEventListener('change', event => saveEnhancements([key], event.target.checked));
 }
 element('enhancementMonitorToggle').addEventListener('change', event => saveEnhancements(applicableEnhancements(), event.target.checked));
+element('i18nModeSelect').addEventListener('change', event => saveI18nMode(event.target.value));
 
 async function init() {
   applyTheme(currentTheme());

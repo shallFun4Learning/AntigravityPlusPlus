@@ -15,7 +15,7 @@
 
 Antigravity++ is an independent launcher for the Antigravity desktop app, IDE, and macOS CLI. Manage accounts and a local proxy from one panel. Check usage in the desktop and IDE composer rings or in the CLI status line.
 
-It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.10**.
+It also provides local proxy configuration, reversible interface localization, and context monitoring. The current version is **0.1.11**.
 
 ## Features
 
@@ -78,6 +78,14 @@ CLI account management uses file-based sign-in at `~/.gemini/antigravity-cli/ant
 - Restores the original page text when localization is disabled.
 - Keeps context and quota monitoring available for the IDE without injecting the desktop localization dictionary.
 - Supports dictionary and backend/UI hot updates, with SHA-256 verification of downloaded files.
+
+#### Choose the localization source
+
+The workspace keeps **Community dictionary (compatibility mode)** as the default. This is Antigravity++'s existing third-party dictionary method. It remains available for older Antigravity versions and for users who prefer its wording to the official translations.
+
+On macOS desktop, you can also select **Official built-in Chinese package (adapted)**. This mode does not copy the official `zh-CN.json`, modify or re-sign Antigravity.app, or change `app.asar`. When the desktop client is started by Antigravity++, the launcher performs a verified in-memory replacement on the local loopback language-service response so Antigravity loads its own embedded Chinese package.
+
+The official mode is matched by Antigravity version and the exact `app.asar` SHA-256. Versions 2.41.2 and 2.42.0 are currently profiled. An unsupported version, failed verification, or unavailable runtime keeps the community dictionary and reports the fallback reason. An already-running desktop client is not reloaded in the background. Save your work and start it from Antigravity++ again after changing the source.
 
 ## Account management quick start
 
@@ -158,7 +166,7 @@ The update manifest is stored in `update-manifest.json`. By default, it reads ve
 
 GitHub Actions verifies JavaScript modules, runs the full test suite, executes browser regression tests, and builds the Tauri application. A Release with complete application packages and SHA-256 checksums is published only after Windows x64, macOS Apple Silicon, and macOS Intel all succeed. A failure on any platform stops publication.
 
-- A push to `main` publishes a preview such as `v0.1.10-preview.<run-number>`, using the version from `package.json`.
+- A push to `main` publishes a preview such as `v0.1.11-preview.<run-number>`, using the version from `package.json`.
 - A manual workflow run on `main` also builds and publishes a preview.
 - A `v<version>` tag publishes the corresponding version. Versions with suffixes such as `beta` remain prereleases. The tag must match the versions in `package.json`, `package-lock.json`, the Tauri configuration, and Cargo.
 

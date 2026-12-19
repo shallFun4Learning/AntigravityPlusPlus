@@ -85,7 +85,7 @@ test('Settings validate values and lock port only while running', () => {
   assert.throws(() => normalizeSettings({ enableProxy: 'true' }));
   assert.throws(() => normalizeSettings({ accountRiskAcknowledged: 'true' }));
   const normalized = normalizeSettings({ port: 7897, enableI18n: false, enableContextMonitor: true });
-  assert.deepEqual(normalized, { port: 7897, enableI18n: false, enableContextMonitor: true, enableQuotaMonitor: true, enableProxy: true, accountRiskAcknowledged: false, targetApp: 'auto', customHubPath: '', customIdePath: '', customCliPath: '', cliWorkingDirectory: '', enableCliStatusLine: true });
+  assert.deepEqual(normalized, { port: 7897, enableI18n: false, i18nMode: 'community', enableContextMonitor: true, enableQuotaMonitor: true, enableProxy: true, accountRiskAcknowledged: false, targetApp: 'auto', customHubPath: '', customIdePath: '', customCliPath: '', cliWorkingDirectory: '', enableCliStatusLine: true });
   assert.throws(() => normalizeSettings({ customHubPath: 123 }));
   assert.throws(() => normalizeSettings({ customIdePath: true }));
   assert.throws(() => assertLaunchSettingsMutable({ customHubPath: 'D:\\custom' }, normalized, 'running'));
@@ -93,10 +93,13 @@ test('Settings validate values and lock port only while running', () => {
   assert.throws(() => assertLaunchSettingsMutable({ enableProxy: false }, normalized, 'running'));
   assert.doesNotThrow(() => assertLaunchSettingsMutable({ enableProxy: false }, normalized, 'idle'));
   assert.throws(() => normalizeSettings({ targetApp: 'invalid' }));
+  assert.throws(() => normalizeSettings({ i18nMode: 'third-party' }));
+  assert.equal(normalizeSettings({ i18nMode: 'official' }).i18nMode, 'official');
   assert.doesNotThrow(() => assertLaunchSettingsMutable({ targetApp: 'ide' }, normalized, 'running'));
   assert.doesNotThrow(() => assertLaunchSettingsMutable({ targetApp: 'ide' }, normalized, 'idle'));
   assert.throws(() => assertLaunchSettingsMutable({ port: 10808 }, normalized, 'running'));
   assert.doesNotThrow(() => assertLaunchSettingsMutable({ enableI18n: true, enableContextMonitor: false }, normalized, 'running'));
+  assert.throws(() => assertLaunchSettingsMutable({ i18nMode: 'official' }, normalized, 'running'));
 });
 
 test('buildProxyLaunch respects enableProxy=false for direct connection', () => {

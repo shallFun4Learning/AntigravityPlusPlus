@@ -175,7 +175,10 @@ class Session {
       this.onStart({ target, pid: child.pid });
       this.change('running');
       if (withCdp) {
-        this.cdp.start();
+        // Official i18n is only applied during a launcher-owned startup. An
+        // already-running desktop client is left untouched until the user
+        // restarts it through Antigravity++.
+        this.cdp.start({ officialReload: true });
       }
       const netMsg = settings.enableProxy ? `本地代理 127.0.0.1:${settings.port}` : '直连网络';
       const cdpMsg = withCdp ? '，增强功能正在连接' : '';
@@ -303,7 +306,7 @@ class Session {
       this.onStart({ target: runningTarget, pid: null });
     }
     this.change('running');
-    if (runningTarget.id !== 'cli' && runningTarget.capabilities?.cdp !== false) this.cdp.start();
+    if (runningTarget.id !== 'cli' && runningTarget.capabilities?.cdp !== false) this.cdp.start({ officialReload: false });
     this.events.log('SYSTEM', `检测到 ${runningTarget.name} 正在运行`, 'tag-proxy');
     this.monitorTarget(runningTarget);
   }

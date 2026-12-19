@@ -61,6 +61,7 @@ const runtimeFiles = [
   'adapters/desktop/process-control.js',
   'adapters/desktop/language-service.js',
   'adapters/desktop/language-service-discovery.js',
+  'adapters/desktop/native-i18n.js',
   'adapters/desktop/renderer.js',
   'desktop/api.js',
   'desktop/application.js',
