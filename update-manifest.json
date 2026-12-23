@@ -1,6 +1,6 @@
 {
   "edition": "plusplus",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "dictVersion": "2026-12-19-hotfix1",
   "dicts": {
     "ui_v2.json": {
@@ -13,7 +13,7 @@
     }
   },
   "runtime": {
-    "version": "0.1.11",
+    "version": "0.1.12",
     "files": {
       "server.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/server.js",
@@ -21,7 +21,7 @@
       },
       "index.html": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/index.html",
-        "sha256": "d75b9cc410e52a88ca9de08da9a3d335f3a40e916dbb50aa8febe6130e26cf7a"
+        "sha256": "e1be6a4a195b01a90509f1752c66dd23bf5d8eaf7d3f663271e9217b8fccd66d"
       },
       "core/events.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/events.js",
