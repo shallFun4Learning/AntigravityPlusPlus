@@ -4,11 +4,13 @@
 
 Source: https://github.com/jchen0102/Antigravity-Native-ZH
 
-The optional official localization workflow references this MIT-licensed
-project's version-profile and local CDP response-validation approach. The
-official Chinese resources remain inside the user's signed Antigravity.app.
-Antigravity++ does not bundle its language JSON, patch the application archive,
-or copy source files from this project.
+The optional official localization workflow was initially evaluated against
+this MIT-licensed project's version-profile and local CDP response-validation
+approach. The current implementation follows the user-level storage workflow
+used by AGY Context Dashboard instead. The official Chinese resources remain
+inside the user's signed Antigravity.app. Antigravity++ does not bundle its
+language JSON, patch the application archive, or copy source files from this
+project.
 
 The referenced project is distributed under the MIT License.
 
@@ -50,6 +52,10 @@ Both ring detail cards follow the conversation pane bounds described in
 when the desktop browser side panel is open.
 The desktop menu labels and dynamic UI translations adapt
 [AGY Context Dashboard #339](https://github.com/wycocoyu/agy-context-dashboard/pull/339).
+
+The optional official locale switch follows the user-level storage workflow in
+[`compat/host-native-i18n.mjs`](https://github.com/wycocoyu/agy-context-dashboard/blob/main/compat/host-native-i18n.mjs),
+adapted to Antigravity++'s settings, backup, and fail-closed requirements.
 
 Language-service discovery for Antigravity Desktop 2.34 references the daemon
 descriptor format documented by the [AGY Context Dashboard community fork](https://github.com/wycocoyu/agy-context-dashboard/releases/tag/v0.9.6).

@@ -83,9 +83,11 @@ CLI account management uses file-based sign-in at `~/.gemini/antigravity-cli/ant
 
 The workspace keeps **Community dictionary (compatibility mode)** as the default. This is Antigravity++'s existing third-party dictionary method. It remains available for older Antigravity versions and for users who prefer its wording to the official translations.
 
-On macOS desktop, you can also select **Official built-in Chinese package (adapted)**. This mode does not copy the official `zh-CN.json`, modify or re-sign Antigravity.app, or change `app.asar`. When the desktop client is started by Antigravity++, the launcher performs a verified in-memory replacement on the local loopback language-service response so Antigravity loads its own embedded Chinese package.
+The desktop client also offers **Official built-in Chinese package**. This mode uses Antigravity's user-level switch. Before launch, it writes only `enable-i18n=true` and `agy.locale=zh-CN` to the user's `app_storage.json`, so Antigravity loads the Chinese resources shipped with itself. Antigravity++ does not copy the official language file, modify or re-sign Antigravity.app, or change `app.asar`.
 
-The official mode is matched by Antigravity version and the exact `app.asar` SHA-256. Versions 2.41.2 and 2.42.0 are currently profiled. An unsupported version, failed verification, or unavailable runtime keeps the community dictionary and reports the fallback reason. An already-running desktop client is not reloaded in the background. Save your work and start it from Antigravity++ again after changing the source.
+The official mode is applied only before Antigravity++ starts the desktop client. The launcher records the original values and keeps a backup for the fields it manages. Disabling the mode restores only those fields, preserves unrelated settings, and does not overwrite a value the user changed afterwards. Corrupt or unwritable storage fails closed with an explanation instead of overwriting the file. An already-running desktop client is not reloaded in the background. Save your work and restart the desktop client after changing the source.
+
+**Community dictionary (compatibility mode) remains available.** It is still the default, supports older versions, and is suitable for users who prefer its wording. The official mode does not remove or replace it, and the IDE continues to use the existing dictionary settings.
 
 ## Account management quick start
 

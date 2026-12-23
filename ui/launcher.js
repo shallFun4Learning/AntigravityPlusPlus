@@ -202,7 +202,7 @@ function updateEnhancementMonitorUi() {
     modeSelect.disabled = viewedTarget !== 'hub' || sessionInUse('hub') || pendingI18nMode !== null;
   }
   if (modeHint) {
-    modeHint.classList.toggle('unavailable', ['fallback', 'unsupported'].includes(officialI18n.state));
+    modeHint.classList.toggle('unavailable', officialI18n.state === 'fallback');
     let message = viewedTarget !== 'hub'
       ? '官方内置中文包仅适用于桌面版，IDE 版继续使用现有词库设置。'
       : i18nMode === 'community'
@@ -210,12 +210,12 @@ function updateEnhancementMonitorUi() {
         : !enhancements.enableI18n
           ? '界面汉化已关闭，开启后才会使用选中的来源。'
           : officialI18n.state === 'active' && officialI18n.applied
-            ? `已启用官方内置中文包${officialI18n.version ? `（Antigravity ${officialI18n.version}）` : ''}。`
+            ? '已启用官方内置中文包。Antigravity 会在启动时读取用户级中文设置。'
             : officialI18n.state === 'fallback'
-              ? `${officialI18n.error || '当前版本暂未适配'}，已自动回退到社区词库。`
+              ? `${officialI18n.error || '官方中文包当前不可用'}，已保留第三方词库。`
               : officialI18n.state === 'unsupported'
-                ? `${officialI18n.error || '官方模式当前不可用'}，将使用社区词库。`
-                : '已选择官方内置中文包，将在下次从 Antigravity++ 启动桌面版时应用。';
+                ? '官方中文包仅适用于桌面版，当前将使用第三方词库。'
+                : '已选择官方内置中文包。下次从 Antigravity++ 启动桌面版时写入用户级设置。';
     if (modeHint.textContent !== message) modeHint.textContent = message;
   }
   const cli = viewedTarget === 'cli';

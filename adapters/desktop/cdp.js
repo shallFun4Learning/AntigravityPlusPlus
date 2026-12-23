@@ -7,13 +7,6 @@ const WebSocket = require('ws');
 const { disposeSource } = require('./renderer');
 const { GUID } = require('./language-service');
 const { currentConversationId } = require('../../features/conversation-context');
-const {
-  BRIDGE_CHECK,
-  eligibleResponse,
-  localScriptHeaders,
-  originOf,
-  transformOfficialScript
-} = require('./native-i18n');
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 const CDP_FALLBACK_SPAN = 10;
@@ -192,10 +185,9 @@ class CdpConnection {
 }
 
 class CdpHub {
-  constructor({ port, profile, target = 'hub', source, onStatus = () => {}, onMetrics, onStop = () => {}, discover,
-    officialResolver } = {}) {
+  constructor({ port, profile, target = 'hub', source, onStatus = () => {}, onMetrics, onStop = () => {}, discover } = {}) {
     const resolvedPort = parseCdpPort(port ?? process.env.EASYAG_CDP_PORT, 9333);
-    Object.assign(this, { port: resolvedPort, basePort: resolvedPort, profile, target, source, onStatus, onMetrics, onStop, officialResolver });
+    Object.assign(this, { port: resolvedPort, basePort: resolvedPort, profile, target, source, onStatus, onMetrics, onStop });
     this.binding = '__easyagReport_' + randomUUID().replaceAll('-', '');
     this.discover = discover || (() => this.findTargets());
     this.sessions = new Map();
@@ -203,35 +195,10 @@ class CdpHub {
     this.pinnedPort = false;
     this.pendingConnections = new Set();
     this.orphanScripts = new Map();
-    this.official = { active: false, reload: false, profile: null };
     this.status = {
       cdpPort: resolvedPort, cdpTargets: 0, cdpSockets: 0, injectCount: 0, lastInjectAt: 0,
-      cdpError: '', cdpLoopRunning: false, officialI18nState: 'disabled', officialI18nVersion: '',
-      officialI18nError: '', officialI18nApplied: false
+      cdpError: '', cdpLoopRunning: false
     };
-  }
-
-  prepareOfficial(officialReload = false) {
-    const info = typeof this.officialResolver === 'function' ? this.officialResolver() : null;
-    this.official = { active: false, reload: Boolean(officialReload), profile: null, info };
-    if (!info || info.enabled !== true) {
-      Object.assign(this.status, { officialI18nState: 'disabled', officialI18nVersion: '', officialI18nError: '', officialI18nApplied: false });
-      return info;
-    }
-    if (info.state !== 'supported' || !info.profile) {
-      Object.assign(this.status, {
-        officialI18nState: info.state === 'fallback' ? 'fallback' : 'unsupported',
-        officialI18nVersion: info.profile?.version || '', officialI18nError: info.error || '官方模式当前不可用',
-        officialI18nApplied: false
-      });
-      return info;
-    }
-    Object.assign(this.status, {
-      officialI18nState: officialReload ? 'pending' : 'pending',
-      officialI18nVersion: info.profile.version, officialI18nError: '', officialI18nApplied: false
-    });
-    if (officialReload) this.official = { active: true, reload: true, profile: info.profile, info };
-    return info;
   }
 
   async preparePort() {
@@ -306,9 +273,7 @@ class CdpHub {
 
   event(message, connection) {
     const params = message.params || {};
-    if (message.method === 'Fetch.requestPaused') {
-      void this.handleOfficialRequest(connection, params);
-    } else if (message.method === 'Runtime.executionContextCreated') {
+    if (message.method === 'Runtime.executionContextCreated') {
       if (params.context?.auxData?.isDefault && params.context.auxData.frameId === connection.frame) connection.contexts.add(params.context.id);
     } else if (message.method === 'Runtime.executionContextsCleared') connection.contexts.clear();
     else if (message.method === 'Runtime.executionContextDestroyed') connection.contexts.delete(params.executionContextId);
@@ -324,60 +289,6 @@ class CdpHub {
         }
       } catch { /* The bridge accepts only bounded metric requests. */ }
     }
-  }
-
-  async handleOfficialRequest(connection, params) {
-    const profile = this.official.active ? this.official.profile : null;
-    const requestId = params?.requestId;
-    if (!requestId) return;
-    let fulfilled = false;
-    try {
-      const origin = eligibleResponse(params, profile);
-      if (!origin) return;
-      const headers = localScriptHeaders(params.responseHeaders);
-      if (!headers) return;
-      const [tree, check] = await Promise.all([
-        connection.command('Page.getFrameTree'),
-        connection.command('Runtime.evaluate', {
-          expression: `${BRIDGE_CHECK} && location.origin === ${JSON.stringify(origin)}`,
-          returnByValue: true
-        })
-      ]);
-      const frame = tree?.frameTree?.frame;
-      if (frame?.id !== params.frameId || originOf(frame.url) !== origin || check?.result?.value !== true) return;
-      const body = await connection.command('Fetch.getResponseBody', { requestId });
-      const input = Buffer.from(body.body || '', body.base64Encoded ? 'base64' : 'utf8');
-      const changed = transformOfficialScript(input, profile);
-      if (!changed) {
-        await this.fallbackOfficial(connection, '官方语言服务脚本校验失败，已回退到社区词库');
-        return;
-      }
-      await connection.command('Fetch.fulfillRequest', {
-        requestId, responseCode: 200, responseHeaders: headers, body: changed.toString('base64')
-      });
-      fulfilled = true;
-      Object.assign(this.status, { officialI18nState: 'active', officialI18nApplied: true, officialI18nError: '' });
-      this.onStatus({ ...this.status });
-    } catch (error) {
-      await this.fallbackOfficial(connection, error.message || '官方中文包注入失败，已回退到社区词库');
-    } finally {
-      if (!fulfilled) await connection.command('Fetch.continueRequest', { requestId }).catch(() => {});
-    }
-  }
-
-  async fallbackOfficial(connection, reason) {
-    this.status.officialI18nError = reason;
-    this.status.officialI18nState = 'fallback';
-    this.status.officialI18nApplied = false;
-    this.official.active = false;
-    try {
-      await this.inject(connection, 'community');
-      if (connection.officialFetch) {
-        await connection.command('Fetch.disable');
-        connection.officialFetch = false;
-      }
-    } catch { /* Community renderer fallback is best effort and remains fail-closed. */ }
-    this.onStatus({ ...this.status });
   }
 
   async metrics(connection, contextId, event) {
@@ -414,9 +325,9 @@ class CdpHub {
     finally { channel.busy = false; }
   }
 
-  async inject(connection, mode = this.official.active ? 'official' : 'community') {
+  async inject(connection) {
     if (!this.running) throw new Error('CDP 已停止');
-    const source = this.source(this.binding, this.target, mode);
+    const source = this.source(this.binding, this.target);
     connection.injectGeneration = (connection.injectGeneration || 0) + 1;
     connection.metricsChannels = {};
     if (connection.script) await connection.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: connection.script });
@@ -440,12 +351,6 @@ class CdpHub {
       if (!connection.frame) throw new Error('未找到 AG 主页面');
       await connection.command('Runtime.enable');
       await connection.command('Page.enable');
-      if (this.official.active) {
-        await connection.command('Fetch.enable', {
-          patterns: [{ resourceType: 'Script', requestStage: 'Response' }]
-        });
-        connection.officialFetch = true;
-      }
       for (const identifier of this.orphanScripts.get(connection.url) || []) {
         try { await connection.command('Page.removeScriptToEvaluateOnNewDocument', { identifier }); }
         catch { /* A re-created page may already have dropped its former preload. */ }
@@ -453,9 +358,6 @@ class CdpHub {
       this.orphanScripts.delete(connection.url);
       await connection.command('Runtime.addBinding', { name: this.binding });
       await this.inject(connection);
-      if (this.official.active && this.official.reload) {
-        await connection.command('Page.reload', { ignoreCache: true });
-      }
       if (!this.running) throw new Error('CDP 已停止');
       return connection;
     } catch (error) {
@@ -500,9 +402,8 @@ class CdpHub {
     }
   }
 
-  start({ officialReload = false } = {}) {
+  start() {
     if (this.running) return;
-    this.prepareOfficial(officialReload);
     this.running = true;
     this.status.cdpLoopRunning = true;
     void this.tick();
@@ -524,7 +425,6 @@ class CdpHub {
       if (connection.script) await connection.command('Page.removeScriptToEvaluateOnNewDocument', { identifier: connection.script });
       removed = true;
       await connection.command('Runtime.removeBinding', { name: this.binding });
-      if (connection.officialFetch) await connection.command('Fetch.disable');
     } catch { /* Renderer exit already releases its document. */ }
     if (!removed && connection.script) {
       const scripts = this.orphanScripts.get(connection.url) || new Set();
@@ -543,7 +443,7 @@ class CdpHub {
     await this.tickPromise;
     await Promise.allSettled([...this.sessions.values()].map(connection => this.detach(connection)));
     this.sessions.clear();
-    Object.assign(this.status, { cdpTargets: 0, cdpSockets: 0, cdpLoopRunning: false, cdpError: '', officialI18nApplied: false });
+    Object.assign(this.status, { cdpTargets: 0, cdpSockets: 0, cdpLoopRunning: false, cdpError: '' });
     this.onStatus({ ...this.status });
   }
 }

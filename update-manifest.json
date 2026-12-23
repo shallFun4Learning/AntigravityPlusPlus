@@ -41,7 +41,7 @@
       },
       "core/session.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/session.js",
-        "sha256": "7c8df7aa344e01686cba2724f44f27a9597c908fb3ce7c37db23d0f6763ca5bf"
+        "sha256": "12b0893e7b0826f5a280be5d4f4eca7b4b0aa882de29eeb257e6174fa10be64b"
       },
       "core/session-manager.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/core/session-manager.js",
@@ -117,7 +117,7 @@
       },
       "adapters/desktop/cdp.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/cdp.js",
-        "sha256": "accba05441c348c09e4ee85efde821a37baaed65d231a6c4b15d35b3ec6b2ecb"
+        "sha256": "24e06f7b737c89a7af6d726a73cd02f84359c769496ae116f022cc150ea511df"
       },
       "adapters/desktop/discovery.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/discovery.js",
@@ -145,7 +145,7 @@
       },
       "adapters/desktop/native-i18n.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/native-i18n.js",
-        "sha256": "fda5c5c55353cc3c1dfa44e5ad0c1f431f5715e06c29a4a668c1830a2b49be96"
+        "sha256": "7d2a9d47149f85ed776b5ffbdf122a99b86b47be9876a8d3fdfa3575bf6fe891"
       },
       "adapters/desktop/renderer.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/renderer.js",
@@ -157,7 +157,7 @@
       },
       "desktop/application.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/desktop/application.js",
-        "sha256": "7f14cefdc3ec3145dba9bf62f94214cf849ad10306cf120374c78d678ca58dff"
+        "sha256": "3a510befe41da9a02dde53b4b21e7f21e7a7eb1bdf29a3f889b0ac6a735e612a"
       },
       "desktop/host.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/desktop/host.js",
@@ -173,7 +173,7 @@
       },
       "ui/launcher.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/ui/launcher.js",
-        "sha256": "44a849ac7b6fa63a28d08ed4f79d46956b058ffea8450353e0a3f36b170a5667"
+        "sha256": "049b9850eefd8c241e99bcc2876c1316c873b7f2f8ced8f62cea992df1f25609"
       },
       "ui/workspace.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/ui/workspace.js",

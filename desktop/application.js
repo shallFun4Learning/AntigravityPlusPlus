@@ -11,7 +11,7 @@ const { loadDictionary } = require('../features/i18n');
 const { Updater } = require('../features/updater');
 const { CdpHub, clientCdpPort } = require('../adapters/desktop/cdp');
 const { rendererSource } = require('../adapters/desktop/renderer');
-const { appAsarPath, inspectOfficialTarget } = require('../adapters/desktop/native-i18n');
+const { createNativeI18nStore } = require('../adapters/desktop/native-i18n');
 const { createDesktopAdapter } = require('../adapters/desktop');
 const { createCliLauncher, validateWorkingDirectory, cliWorkingDirectoryOptions } = require('../features/cli-launcher');
 const { createCliAccounts } = require('../features/cli-accounts');
@@ -56,21 +56,13 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
   const contextMonitors = {};
   const quotaMonitors = {};
   const accountStore = new AccountStore(dataDir);
-  let officialInfoCache = { key: '', value: null };
-  const resolveOfficialInfo = () => {
+  const nativeI18n = createNativeI18nStore({
+    dataDir,
+    ...(testMode ? { home: path.join(dataDir, 'native-i18n-home') } : {})
+  });
+  const nativeI18nSelected = () => {
     const current = settings.get();
-    if (current.enableI18n !== true || current.i18nMode !== 'official') return { enabled: false, state: 'disabled' };
-    const target = desktop.resolveTarget('hub', current);
-    const archive = appAsarPath(target?.appExe);
-    let stamp = '';
-    try {
-      const stat = fs.statSync(archive);
-      stamp = `${archive}:${stat.size}:${stat.mtimeMs}`;
-    } catch { stamp = archive || ''; }
-    if (officialInfoCache.key !== stamp) {
-      officialInfoCache = { key: stamp, value: { enabled: true, ...inspectOfficialTarget(target) } };
-    }
-    return officialInfoCache.value;
+    return current.enableI18n === true && current.i18nMode === 'official';
   };
   let session;
   let accountManager;
@@ -91,12 +83,14 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       profile: targetInfo.profile,
       port: clientCdpPort(targetId),
       target: targetId,
-      source: (binding, target, mode) => rendererSource(dictionary, settings.get(), binding, target, {
-        communityI18n: mode !== 'official'
-      }),
-      officialResolver: () => targetId === 'hub'
-        ? resolveOfficialInfo()
-        : { enabled: settings.get().enableI18n === true && settings.get().i18nMode === 'official', state: 'unsupported', error: '官方内置中文包仅适用于桌面版' },
+      source: (binding, target) => {
+        const current = settings.get();
+        const nativeStatus = nativeI18n.statusSync();
+        const nativeActive = nativeStatus.ok && nativeStatus.enabled && nativeStatus.locale === 'zh-CN';
+        return rendererSource(dictionary, current, binding, target, {
+          communityI18n: current.i18nMode !== 'official' || !nativeActive
+        });
+      },
       onMetrics: async (id, { quotaOnly, forceQuota } = {}) => {
         const current = settings.get();
         const running = session?.forTarget(targetId)?.phase === 'running' && !testMode;
@@ -115,8 +109,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
         languageService.reset();
       },
       onStatus: status => {
-        const key = JSON.stringify([status.cdpSockets, status.cdpTargets, status.cdpError, status.cdpPort,
-          status.officialI18nState, status.officialI18nVersion, status.officialI18nError, status.officialI18nApplied]);
+        const key = JSON.stringify([status.cdpSockets, status.cdpTargets, status.cdpError, status.cdpPort]);
         if (lastStatus === key) return;
         lastStatus = key;
         session.publish();
@@ -128,6 +121,16 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
     if (targetId === 'cli' && process.platform !== 'darwin') continue;
     sessionMap[targetId] = new Session({
       settings, desktop, cdp: cdpByTarget[targetId] || null, events, host, testMode, targetId,
+      beforeLaunch: async target => {
+        if (target.id !== 'hub') return;
+        if (nativeI18nSelected()) {
+          await nativeI18n.enable();
+          events.log('I18N', '已启用 Antigravity 官方内置中文包，将由客户端在启动时读取', 'tag-i18n');
+        } else {
+          const result = await nativeI18n.disable();
+          if (result.changed) events.log('I18N', '已恢复 Antigravity 中文设置，继续使用社区词库', 'tag-i18n');
+        }
+      },
       onStart: ({ target, pid }) => {
         const languageService = languageServices[targetId];
         if (languageService) {
@@ -173,16 +176,14 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
       const allTargets = desktop.discoverAllTargets ? desktop.discoverAllTargets(currentSettings) : {};
       const snapshot = session.snapshot(allTargets);
       const active = allTargets[snapshot.activeTarget];
-      const hubCdpStatus = cdpByTarget.hub?.status || {};
       const selectedOfficial = currentSettings.enableI18n === true && currentSettings.i18nMode === 'official';
-      const officialInfo = selectedOfficial ? resolveOfficialInfo() : { enabled: false, state: 'disabled' };
+      const nativeStatus = nativeI18n.statusSync();
       const officialI18n = selectedOfficial ? {
-        state: session.forTarget('hub')?.phase === 'running'
-          ? hubCdpStatus.officialI18nState
-          : officialInfo.state === 'supported' ? 'pending' : officialInfo.state,
-        version: hubCdpStatus.officialI18nVersion || officialInfo.profile?.version || '',
-        error: hubCdpStatus.officialI18nError || officialInfo.error || '',
-        applied: hubCdpStatus.officialI18nApplied === true
+        state: nativeStatus.ok && nativeStatus.managed && nativeStatus.enabled && nativeStatus.locale === 'zh-CN' ? 'active'
+          : nativeStatus.ok ? 'pending' : 'fallback',
+        version: '',
+        error: nativeStatus.ok ? '' : '无法读取 Antigravity 用户存储，已保留社区词库',
+        applied: nativeStatus.ok && nativeStatus.managed && nativeStatus.enabled && nativeStatus.locale === 'zh-CN'
       } : { state: 'disabled', version: '', error: '', applied: false };
       const bothInstalled = Boolean(allTargets.hub?.exists && allTargets.ide?.exists);
       const accounts = accountManager?.list() || { accounts: [], currentByTarget: { hub: null, ide: null, cli: null } };
@@ -190,6 +191,7 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
         ...currentSettings, ...cdpByTarget[active.id]?.status, ...snapshot, ...updater.currentState(),
         cdpByTarget: Object.fromEntries(Object.entries(cdpByTarget).map(([id, value]) => [id, value.status])),
         officialI18n,
+        nativeI18n: selectedOfficial || nativeStatus.managed ? nativeStatus : { ...nativeStatus, managed: false },
         ...(allTargets.cli ? { cliWorkingDirectoryOptions: cliWorkingDirectoryOptions({ home: cliLauncher.home }) } : {}),
         dictEntries: Object.keys(dictionary).length,
         capabilities: active.capabilities || desktop.capabilities,
@@ -227,13 +229,20 @@ function createApplication({ rootDir, dataDir, native = false, testMode = false,
         assertMutable();
       }
       const previous = settings.get();
+      const hubRunning = session.forTarget('hub')?.phase === 'running';
+      const changingOfficialMode = input.i18nMode !== undefined && input.i18nMode !== previous.i18nMode;
+      const changingOfficialSwitch = input.enableI18n !== undefined && input.enableI18n !== previous.enableI18n
+        && (previous.i18nMode === 'official' || input.i18nMode === 'official');
+      if (hubRunning && (changingOfficialMode || changingOfficialSwitch)) {
+        throw new Error('请先退出桌面版，再切换官方中文包或汉化开关');
+      }
       const next = settings.update(input);
       const contextChanged = next.enableContextMonitor !== previous.enableContextMonitor;
       const quotaChanged = next.enableQuotaMonitor !== previous.enableQuotaMonitor;
       if (contextChanged) Object.values(contextMonitors).forEach(item => item.reset());
       if (quotaChanged) Object.values(quotaMonitors).forEach(item => item.reset());
       if (contextChanged || quotaChanged) await refreshRenderers();
-      else if (next.enableI18n !== previous.enableI18n) await cdpByTarget.hub.refresh();
+      else if (next.enableI18n !== previous.enableI18n || next.i18nMode !== previous.i18nMode) await cdpByTarget.hub.refresh();
       if (next.enableI18n !== previous.enableI18n) events.log('I18N', next.enableI18n ? '汉化已开启' : '汉化已关闭，原文已恢复', 'tag-i18n');
       if (next.i18nMode !== previous.i18nMode) {
         events.log('I18N', next.i18nMode === 'official'

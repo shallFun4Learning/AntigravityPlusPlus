@@ -6,8 +6,8 @@ const CLI_WATCH_LOCK = Object.freeze({
 });
 
 class Session {
-  constructor({ settings, desktop, cdp, events, host, testMode = false, spawnProcess = spawn, onStart = () => {}, targetId = null, onChange, cliWatchIntervalMs = 1500 }) {
-    Object.assign(this, { settings, desktop, cdp, events, host, testMode, spawnProcess, onStart, targetId, onChange, cliWatchIntervalMs });
+  constructor({ settings, desktop, cdp, events, host, testMode = false, spawnProcess = spawn, onStart = () => {}, beforeLaunch = async () => {}, targetId = null, onChange, cliWatchIntervalMs = 1500 }) {
+    Object.assign(this, { settings, desktop, cdp, events, host, testMode, spawnProcess, onStart, beforeLaunch, targetId, onChange, cliWatchIntervalMs });
     this.phase = 'idle';
     this.child = null;
     this.closed = false;
@@ -127,6 +127,8 @@ class Session {
         this.observe(target);
         return { ok: false, code: 'PROCESS_CONFLICT', error: `${target.name} 已在运行。如需重新启动，请先保存工作。` };
       }
+      await this.beforeLaunch(target);
+      if (this.closed || generation !== this.generation) throw new Error('启动已取消');
       const settings = this.settings.get();
       this.activeTarget = target;
       if (target.id === 'cli') {
@@ -175,10 +177,9 @@ class Session {
       this.onStart({ target, pid: child.pid });
       this.change('running');
       if (withCdp) {
-        // Official i18n is only applied during a launcher-owned startup. An
-        // already-running desktop client is left untouched until the user
-        // restarts it through Antigravity++.
-        this.cdp.start({ officialReload: true });
+        // Native localization is written before spawn. CDP remains responsible
+        // for the community dictionary and the optional in-page enhancements.
+        this.cdp.start();
       }
       const netMsg = settings.enableProxy ? `本地代理 127.0.0.1:${settings.port}` : '直连网络';
       const cdpMsg = withCdp ? '，增强功能正在连接' : '';
@@ -306,7 +307,7 @@ class Session {
       this.onStart({ target: runningTarget, pid: null });
     }
     this.change('running');
-    if (runningTarget.id !== 'cli' && runningTarget.capabilities?.cdp !== false) this.cdp.start({ officialReload: false });
+    if (runningTarget.id !== 'cli' && runningTarget.capabilities?.cdp !== false) this.cdp.start();
     this.events.log('SYSTEM', `检测到 ${runningTarget.name} 正在运行`, 'tag-proxy');
     this.monitorTarget(runningTarget);
   }
