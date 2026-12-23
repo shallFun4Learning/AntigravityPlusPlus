@@ -145,7 +145,7 @@
       },
       "adapters/desktop/native-i18n.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/native-i18n.js",
-        "sha256": "7d2a9d47149f85ed776b5ffbdf122a99b86b47be9876a8d3fdfa3575bf6fe891"
+        "sha256": "7f0425c3f2a68ee7988c1071537b01f3d6ad231d3fc1eb93d7512bddedfc3b6a"
       },
       "adapters/desktop/renderer.js": {
         "url": "https://raw.githubusercontent.com/shallFun4Learning/AntigravityPlusPlus/main/adapters/desktop/renderer.js",

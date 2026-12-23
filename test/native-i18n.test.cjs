@@ -28,9 +28,9 @@ function createFixture(t, initial = {}) {
 }
 
 test('appStoragePath follows the host user-level storage location', () => {
-  assert.equal(appStoragePath({ platform: 'darwin', home: '/Users/test' }), '/Users/test/Library/Application Support/Antigravity/app_storage.json');
-  assert.equal(appStoragePath({ platform: 'win32', home: 'C:/Users/test', env: {} }), 'C:/Users/test/AppData/Roaming/Antigravity/app_storage.json');
-  assert.equal(appStoragePath({ platform: 'linux', home: '/home/test', env: {} }), '/home/test/.config/Antigravity/app_storage.json');
+  assert.equal(appStoragePath({ platform: 'darwin', home: '/Users/test' }), path.posix.join('/Users/test', 'Library', 'Application Support', 'Antigravity', 'app_storage.json'));
+  assert.equal(appStoragePath({ platform: 'win32', home: 'C:/Users/test', env: {} }), path.win32.join('C:/Users/test', 'AppData', 'Roaming', 'Antigravity', 'app_storage.json'));
+  assert.equal(appStoragePath({ platform: 'linux', home: '/home/test', env: {} }), path.posix.join('/home/test', '.config', 'Antigravity', 'app_storage.json'));
 });
 
 test('enable writes the official flags atomically and preserves unrelated settings', async t => {

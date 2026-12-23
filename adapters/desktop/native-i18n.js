@@ -16,15 +16,16 @@ function isRecord(value) { return Boolean(value) && typeof value === 'object' &&
 function fail(code, message) { const error = new Error(message || code); error.code = code; return error; }
 
 function appStoragePath({ platform = process.platform, home = os.homedir(), env = process.env } = {}) {
+  const join = platform === 'win32' ? path.win32.join : path.posix.join;
   const base = platform === 'win32'
-    ? (env.APPDATA || path.join(home, 'AppData', 'Roaming'))
+    ? (env.APPDATA || join(home, 'AppData', 'Roaming'))
     : platform === 'darwin'
-      ? path.join(home, 'Library', 'Application Support')
+      ? join(home, 'Library', 'Application Support')
       : platform === 'linux'
-        ? (env.XDG_CONFIG_HOME || path.join(home, '.config'))
+        ? (env.XDG_CONFIG_HOME || join(home, '.config'))
         : null;
   if (!base) throw new Error('仅支持 macOS、Windows 和 Linux');
-  return path.join(base, 'Antigravity', 'app_storage.json');
+  return join(base, 'Antigravity', 'app_storage.json');
 }
 
 function parseJson(raw, code, message) {
